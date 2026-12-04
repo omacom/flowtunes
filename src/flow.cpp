@@ -81,6 +81,8 @@ Flow::Flow(Models *models, const QString &musicFolder, QObject *parent)
 
 QStringList Flow::genres() const { return Genres::ids(); }
 
+QString Flow::genreName(const QString &id) const { return Genres::name(id); }
+
 QString Flow::lastGenre() const {
     const QString last = QSettings().value("genre").toString();
     return Genres::has(last) ? last : QString();

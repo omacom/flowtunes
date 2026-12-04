@@ -52,6 +52,9 @@ public:
     explicit Flow(Models *models, const QString &musicFolder = {}, QObject *parent = nullptr);
 
     QStringList genres() const;
+    // The name of a genre, untranslated: the window maps the shipped names
+    // through its translation table and shows custom ones as written.
+    Q_INVOKABLE QString genreName(const QString &id) const;
     QString genre() const { return m_genre; }
     QString lastGenre() const;
     QUrl track() const { return m_current.path.isEmpty() ? QUrl() : QUrl::fromLocalFile(m_current.path); }

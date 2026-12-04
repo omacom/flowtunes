@@ -268,6 +268,15 @@ QByteArray tone() {
     return ffmpeg.readAllStandardOutput();
 }
 
+// The genres shipped with the app, which the app writes to the user's config
+// on first run.
+QByteArray defaultGenres() {
+    QFile file(QStringLiteral(FLOWTUNES_SOURCE_DIR "/share/genres.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.readAll();
+}
+
 // A stand-in for omarchy-models that notes what it was asked.
 QString fakeEngine(const QString &folder) {
     const QString path = folder + "/engine";
@@ -294,11 +303,17 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         QCoreApplication::setOrganizationName("flowtunes");
         QCoreApplication::setApplicationName("flowtunes");
+        QString error;
+        QVERIFY2(Genres::parse(defaultGenres(), &error), qPrintable(error));
         m_tone = tone();
         QVERIFY(m_tone.size() > 1000);
     }
 
-    void init() { QSettings().clear(); }
+    void init() {
+        QSettings().clear();
+        QString error;
+        QVERIFY2(Genres::parse(defaultGenres(), &error), qPrintable(error));
+    }
 
     void everyGenreAsksForItsOwnSoundWithoutAVoice() {
         const QStringList ids = Genres::ids();
@@ -321,6 +336,71 @@ private slots:
         QVERIFY(!Genres::caption("jazz", random, true).contains("instrumental"));
         QCOMPARE(Flow::sungLines("[Intro]\n\n[Instrumental]"), 0);
         QCOMPARE(Flow::sungLines("[Verse]\nOne line\n And another\n\n[Chorus]\nA third"), 3);
+    }
+
+    void aCustomCatalogReplacesTheBuiltIns() {
+        const QByteArray json = R"({
+            "genres": [{
+                "id": "vaporwave",
+                "name": "Vaporwave",
+                "sound": "vaporwave, slowed 80s pop, washed-out synths",
+                "turns": ["tape-saturated chords", "mall ambience"]
+            }]
+        })";
+        QString error;
+        QVERIFY2(Genres::parse(json, &error), qPrintable(error));
+        QCOMPARE(Genres::ids(), QStringList{"vaporwave"});
+        QVERIFY(Genres::has("vaporwave"));
+        QCOMPARE(Genres::name("vaporwave"), QString("Vaporwave"));
+
+        QRandomGenerator random(7);
+        const QString caption = Genres::caption("vaporwave", random);
+        QVERIFY(caption.startsWith("vaporwave, slowed 80s pop, washed-out synths"));
+        QVERIFY(caption.endsWith(", instrumental"));
+        const QString sung = Genres::caption("vaporwave", random, true);
+        QVERIFY(sung.startsWith("vaporwave, slowed 80s pop, washed-out synths, with vocals"));
+        QVERIFY(!Genres::title("vaporwave", random).isEmpty());
+    }
+
+    void aBadCatalogIsSaidAndKeepsTheOldOne() {
+        const QStringList before = Genres::ids();
+        QString error;
+
+        QVERIFY(!Genres::parse("{}", &error));
+        QVERIFY2(error.contains("genres"), qPrintable(error));
+        QCOMPARE(Genres::ids(), before);
+
+        QVERIFY(!Genres::parse(R"({"genres":[{"id":"x","name":"X","sound":"s","turns":["one"]}]})", &error));
+        QVERIFY2(error.contains("turns"), qPrintable(error));
+        QCOMPARE(Genres::ids(), before);
+
+        QVERIFY(!Genres::parse(R"({"genres":[
+            {"id":"x","name":"X","sound":"s","turns":["a","b"]},
+            {"id":"x","name":"Y","sound":"s","turns":["a","b"]}
+        ]})", &error));
+        QVERIFY2(error.contains("used twice"), qPrintable(error));
+
+        QVERIFY(!Genres::parse(R"({"genres":[{"id":"x","name":"A/B","sound":"s","turns":["a","b"]}]})", &error));
+        QVERIFY2(error.contains("slash"), qPrintable(error));
+
+        QCOMPARE(Genres::ids(), before);
+    }
+
+    void aNameDoesNotRedirectAnId() {
+        const QByteArray json = R"({"genres":[
+            {"id":"chill","name":"lofi","sound":"s","turns":["a","b"]},
+            {"id":"lofi","name":"Lo Fi","sound":"s","turns":["a","b"]}
+        ]})";
+        QString error;
+        QVERIFY2(Genres::parse(json, &error), qPrintable(error));
+
+        // An id wins over a name, including when the name belongs to another
+        // genre and the match ignores case.
+        QCOMPARE(Genres::resolve("lofi"), QString("lofi"));
+        QCOMPARE(Genres::resolve("LOFI"), QString("lofi"));
+        QCOMPARE(Genres::resolve("chill"), QString("chill"));
+        QCOMPARE(Genres::resolve("Lo Fi"), QString("lofi"));
+        QCOMPARE(Genres::resolve("missing"), QString());
     }
 
     void modelsFindTheMusicModel() {
@@ -1194,6 +1274,91 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void aSmallListWrapsAndCustomNamesShow() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeServer server;
+        server.sound = m_tone;
+        engineWith(dir.path() + "/engine-state", "active", server.origin());
+
+        const QByteArray json = R"({"genres":[
+            {"id":"custom","name":"constructor","sound":"s","turns":["a","b"]},
+            {"id":"two","name":"Two","sound":"s","turns":["a","b"]},
+            {"id":"three","name":"Three","sound":"s","turns":["a","b"]}
+        ]})";
+        QString error;
+        QVERIFY2(Genres::parse(json, &error), qPrintable(error));
+
+        Backend backend({dir.path() + "/engine-state", dir.path() + "/engine-state/key", fakeEngine(dir.path()), dir.path() + "/music", {}});
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Up from the first of three wraps to the last, rather than below zero.
+        QCOMPARE(window->property("chosen").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("chosen").toInt(), 2);
+
+        // A name that is also an inherited object property still shows itself.
+        auto *tile = item(item(window->contentItem(), "picker"), "genre-custom");
+        QVERIFY(tile);
+        QCOMPARE(item(tile, "genre-name")->property("text").toString(), QString("constructor"));
+    }
+
+    void aLongListScrollsToTheChosenGenre() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeServer server;
+        server.sound = m_tone;
+        engineWith(dir.path() + "/engine-state", "active", server.origin());
+
+        QJsonArray genres;
+        for (int i = 0; i < 40; ++i) {
+            const QString id = QString("g%1").arg(i);
+            genres.append(QJsonObject{{"id", id}, {"name", id}, {"sound", "s"},
+                                      {"turns", QJsonArray{QString("a"), QString("b")}}});
+        }
+        QString error;
+        QVERIFY2(Genres::parse(QJsonDocument(QJsonObject{{"genres", genres}}).toJson(), &error), qPrintable(error));
+
+        Backend backend({dir.path() + "/engine-state", dir.path() + "/engine-state/key", fakeEngine(dir.path()), dir.path() + "/music", {}});
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *scroll = item(window->contentItem(), "genre-scroll");
+        QVERIFY(scroll);
+        auto *content = scroll->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        QTRY_VERIFY(content->property("contentHeight").toDouble() > scroll->height());
+
+        // Moving to a tile below the fold brings it into view.
+        QCOMPARE(window->property("chosen").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("chosen").toInt(), 36);
+        QTRY_VERIFY(content->property("contentY").toDouble() > 0);
+    }
+
     void windowPicksAGenreAndPlaysIt() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -1231,9 +1396,10 @@ private slots:
         const QVariantMap names = window->property("genreNames").toMap();
         for (const QString &id : backend.flow()->genres()) {
             QVERIFY2(item(picker, "genre-" + id), qPrintable(id));
-            QVERIFY2(!names.value(id).toString().isEmpty(), qPrintable(id));
+            const QString name = backend.flow()->genreName(id);
+            QVERIFY2(!name.isEmpty(), qPrintable(id));
+            QVERIFY2(!names.value(name).toString().isEmpty(), qPrintable(name));
         }
-
         // The arrows move between them, and Enter plays the one they're on.
         QCOMPARE(window->property("chosen").toInt(), 0);
         QTest::keyClick(window, Qt::Key_Right);

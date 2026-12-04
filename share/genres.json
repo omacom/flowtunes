@@ -1,0 +1,497 @@
+{
+    "genres": [
+        {
+            "id": "lofi",
+            "moods": [
+                "Dusty",
+                "Sleepy",
+                "Rainy",
+                "Faded",
+                "Mellow",
+                "Hazy",
+                "Quiet",
+                "Lazy",
+                "Cozy",
+                "Worn"
+            ],
+            "name": "Lo-fi",
+            "song": "lo-fi hip hop song, soft laid-back vocals, mellow sung hooks, dusty drums, warm keys",
+            "sound": "lo-fi hip hop, mellow, dusty drums, warm bass, relaxed and nostalgic",
+            "things": [
+                "Notebook",
+                "Window",
+                "Cassette",
+                "Sunday",
+                "Balcony",
+                "Streetlight",
+                "Teacup",
+                "Library",
+                "Bus Stop",
+                "Sweater"
+            ],
+            "turns": [
+                "jazzy Rhodes piano chords",
+                "soft vinyl crackle",
+                "muted guitar licks",
+                "rainy evening mood",
+                "tape-warped piano melody",
+                "sleepy saxophone phrases",
+                "slow head-nodding swing",
+                "gentle vibraphone",
+                "late night study session"
+            ]
+        },
+        {
+            "id": "ambient",
+            "moods": [
+                "Drifting",
+                "Weightless",
+                "Pale",
+                "Distant",
+                "Still",
+                "Endless",
+                "Silver",
+                "Slow",
+                "Hollow",
+                "Soft"
+            ],
+            "name": "Ambient",
+            "song": "ambient dream pop song, ethereal airy vocals, slow sung melody, spacious pads",
+            "sound": "ambient, slow evolving pads, spacious reverb, calm and weightless, no drums",
+            "things": [
+                "Horizon",
+                "Tide",
+                "Fog",
+                "Glacier",
+                "Orbit",
+                "Meadow",
+                "Echo",
+                "Snowfall",
+                "Lantern",
+                "Cloud"
+            ],
+            "turns": [
+                "soft piano notes drifting in",
+                "deep sub drone",
+                "shimmering glassy textures",
+                "distant choir-like synths",
+                "warm analog tape hiss",
+                "gentle field recordings of wind",
+                "slow swelling strings",
+                "granular sparkles",
+                "wide oceanic atmosphere"
+            ]
+        },
+        {
+            "id": "synthwave",
+            "moods": [
+                "Neon",
+                "Chrome",
+                "Midnight",
+                "Electric",
+                "Velvet",
+                "Burning",
+                "Endless",
+                "Laser",
+                "Crimson",
+                "Lost"
+            ],
+            "name": "Synthwave",
+            "song": "synthwave pop song, 80s style lead vocals, catchy sung chorus, analog synths",
+            "sound": "synthwave, retro 80s analog synths, driving bassline, gated reverb drums, neon night drive",
+            "things": [
+                "Boulevard",
+                "Skyline",
+                "Highway",
+                "Arcade",
+                "Sunset",
+                "Coastline",
+                "Palm",
+                "Mirage",
+                "Motel",
+                "Overdrive"
+            ],
+            "turns": [
+                "soaring lead synth melody",
+                "arpeggiated sequences",
+                "dreamy pads",
+                "punchy tom fills",
+                "outrun energy",
+                "melancholic chords",
+                "bright polysynth stabs",
+                "slow cruising tempo",
+                "cinematic intro"
+            ]
+        },
+        {
+            "id": "deephouse",
+            "moods": [
+                "Velvet",
+                "Golden",
+                "Warm",
+                "Late",
+                "Smooth",
+                "Soulful",
+                "Hidden",
+                "Amber",
+                "Slow",
+                "Liquid"
+            ],
+            "name": "Deep House",
+            "song": "deep house song, soulful vocals, smooth sung hook, warm bass, four on the floor",
+            "sound": "deep house, four on the floor, warm sub bass, smooth chords, steady groove, hypnotic",
+            "things": [
+                "Rooftop",
+                "Lounge",
+                "Harbor",
+                "Afterglow",
+                "Balcony",
+                "Embrace",
+                "Avenue",
+                "Tide",
+                "Terrace",
+                "Fever"
+            ],
+            "turns": [
+                "jazzy electric piano stabs",
+                "shuffling hi-hats",
+                "soulful pad swells",
+                "rolling organ bass",
+                "airy plucks",
+                "late night club mood",
+                "sunset rooftop mood",
+                "filtered chord loops",
+                "crisp claps"
+            ]
+        },
+        {
+            "id": "techno",
+            "moods": [
+                "Concrete",
+                "Iron",
+                "Black",
+                "Static",
+                "Hollow",
+                "Steel",
+                "Cold",
+                "Endless",
+                "Pulse",
+                "Dark"
+            ],
+            "name": "Techno",
+            "song": "techno track with vocals, hypnotic spoken and sung lines, driving kick, dark synths",
+            "sound": "techno, driving four on the floor kick, hypnotic and relentless, dark warehouse energy",
+            "things": [
+                "Warehouse",
+                "Tunnel",
+                "Engine",
+                "Signal",
+                "Grid",
+                "Machine",
+                "Bunker",
+                "Circuit",
+                "Factory",
+                "Current"
+            ],
+            "turns": [
+                "acid bassline",
+                "rumbling low end",
+                "metallic percussion",
+                "dubby chord stabs",
+                "rising filter sweeps",
+                "minimal and stripped back",
+                "pulsing modular sequences",
+                "industrial textures",
+                "melodic synth arpeggios"
+            ]
+        },
+        {
+            "id": "dnb",
+            "moods": [
+                "Liquid",
+                "Rolling",
+                "Bright",
+                "Rushing",
+                "Electric",
+                "Weightless",
+                "Golden",
+                "Racing",
+                "Shining",
+                "Open"
+            ],
+            "name": "Drum & Bass",
+            "song": "liquid drum and bass song, soaring female vocals, sung chorus, fast breakbeat, deep sub bass",
+            "sound": "liquid drum and bass, fast rolling breakbeats, deep sub bass, smooth and uplifting",
+            "things": [
+                "River",
+                "Skyline",
+                "Rain",
+                "Pulse",
+                "Horizon",
+                "Momentum",
+                "Daylight",
+                "Current",
+                "Flight",
+                "Lights"
+            ],
+            "turns": [
+                "lush piano chords",
+                "atmospheric pads",
+                "jazzy Rhodes",
+                "crisp snare rolls",
+                "warm reese bass",
+                "soulful strings",
+                "sparkling arpeggios",
+                "dreamy intro",
+                "energetic drop"
+            ]
+        },
+        {
+            "id": "jazz",
+            "moods": [
+                "Blue",
+                "Smoky",
+                "Late",
+                "Velvet",
+                "Mellow",
+                "Cool",
+                "Quiet",
+                "Lonely",
+                "Midnight",
+                "Easy"
+            ],
+            "name": "Jazz",
+            "song": "vocal jazz song, smooth crooning singer, swing rhythm, piano trio",
+            "sound": "smooth jazz, small combo, brushed drums, upright bass, relaxed swing, intimate club",
+            "things": [
+                "Corner",
+                "Martini",
+                "Alley",
+                "Room",
+                "Avenue",
+                "Hour",
+                "Lounge",
+                "Rain",
+                "Waltz",
+                "Cigarette"
+            ],
+            "turns": [
+                "warm piano trio",
+                "mellow tenor saxophone lead",
+                "muted trumpet melody",
+                "clean hollow-body guitar",
+                "walking bassline",
+                "late night ballad tempo",
+                "light bossa nova rhythm",
+                "vibraphone solo",
+                "cool modal harmony"
+            ]
+        },
+        {
+            "id": "classical",
+            "moods": [
+                "Silent",
+                "Gentle",
+                "Autumn",
+                "Pale",
+                "Graceful",
+                "Distant",
+                "Tender",
+                "Winter",
+                "Morning",
+                "Old"
+            ],
+            "name": "Classical",
+            "song": "classical art song, operatic soprano singing, piano accompaniment, expressive and elegant",
+            "sound": "classical, expressive and elegant, concert hall acoustics, flowing melody",
+            "things": [
+                "Garden",
+                "Fountain",
+                "Prelude",
+                "Cathedral",
+                "Promenade",
+                "Letter",
+                "River",
+                "Portrait",
+                "Etude",
+                "Ballroom"
+            ],
+            "turns": [
+                "solo piano",
+                "string quartet",
+                "gentle cello lead",
+                "baroque counterpoint",
+                "romantic era harmony",
+                "soft woodwinds",
+                "minimalist repeating patterns",
+                "harp arpeggios",
+                "chamber orchestra"
+            ]
+        },
+        {
+            "id": "downtempo",
+            "moods": [
+                "Smoky",
+                "Sunlit",
+                "Slow",
+                "Hazy",
+                "Drifting",
+                "Warm",
+                "Low",
+                "Golden",
+                "Faded",
+                "Coastal"
+            ],
+            "name": "Downtempo",
+            "song": "trip hop song, smoky intimate vocals, sung verses, laid-back groove, deep bass",
+            "sound": "downtempo, laid-back electronic groove, deep bass, organic textures, warm and unhurried",
+            "things": [
+                "Bazaar",
+                "Shoreline",
+                "Caravan",
+                "Veranda",
+                "Lagoon",
+                "Dusk",
+                "Courtyard",
+                "Breeze",
+                "Market",
+                "Haze"
+            ],
+            "turns": [
+                "trip hop drum break",
+                "dubby echoes",
+                "sitar-like plucks",
+                "smoky electric piano",
+                "hand percussion",
+                "hazy pads",
+                "soft flute melody",
+                "slow rolling bassline",
+                "sunset beach mood"
+            ]
+        },
+        {
+            "id": "postrock",
+            "moods": [
+                "Burning",
+                "Quiet",
+                "Broken",
+                "Endless",
+                "Rising",
+                "Hollow",
+                "Distant",
+                "Last",
+                "Fading",
+                "Open"
+            ],
+            "name": "Post-Rock",
+            "song": "post-rock song with vocals, emotional sung verses, delayed guitars, slow build",
+            "sound": "post-rock, clean delayed electric guitars, slow build, wide and cinematic, emotional",
+            "things": [
+                "Lighthouse",
+                "Valley",
+                "Bridge",
+                "Signal",
+                "Sky",
+                "Field",
+                "Winter",
+                "Ocean",
+                "Summit",
+                "Coast"
+            ],
+            "turns": [
+                "tremolo-picked guitar crescendo",
+                "soft piano opening",
+                "swelling strings",
+                "steady driving drums",
+                "shimmering reverb",
+                "quiet reflective passage",
+                "soaring climax",
+                "warm bass guitar",
+                "glockenspiel accents"
+            ]
+        },
+        {
+            "id": "acoustic",
+            "moods": [
+                "Sunny",
+                "Little",
+                "Simple",
+                "Golden",
+                "Wooden",
+                "Lazy",
+                "Early",
+                "Gentle",
+                "Homeward",
+                "Wild"
+            ],
+            "name": "Acoustic",
+            "song": "acoustic folk song, warm singer-songwriter vocals, strummed acoustic guitar, intimate",
+            "sound": "acoustic, fingerstyle guitar, warm and intimate, natural room sound, gentle and bright",
+            "things": [
+                "Porch",
+                "Orchard",
+                "Road",
+                "Kitchen",
+                "River",
+                "Morning",
+                "Cabin",
+                "Harvest",
+                "Meadow",
+                "Trail"
+            ],
+            "turns": [
+                "folk picking patterns",
+                "soft upright bass",
+                "light hand percussion",
+                "mandolin accents",
+                "open tuning harmonics",
+                "slow campfire mood",
+                "sunny morning mood",
+                "nylon string guitar",
+                "gentle piano accompaniment"
+            ]
+        },
+        {
+            "id": "cinematic",
+            "moods": [
+                "Rising",
+                "Silent",
+                "Ancient",
+                "Endless",
+                "Fallen",
+                "Hidden",
+                "Eternal",
+                "Distant",
+                "Shattered",
+                "Northern"
+            ],
+            "name": "Cinematic",
+            "song": "cinematic orchestral song, powerful soaring vocals, choir, sweeping strings, epic",
+            "sound": "cinematic orchestral score, sweeping and atmospheric, slow building, epic yet calm",
+            "things": [
+                "Kingdom",
+                "Horizon",
+                "Voyage",
+                "Empire",
+                "Frontier",
+                "Citadel",
+                "Ocean",
+                "Legacy",
+                "Expanse",
+                "Dawn"
+            ],
+            "turns": [
+                "soaring strings",
+                "deep brass swells",
+                "delicate piano motif",
+                "pulsing ostinato",
+                "ethereal pads",
+                "distant taiko drums",
+                "hopeful major key",
+                "mysterious minor key",
+                "wide open landscape mood"
+            ]
+        }
+    ],
+    "version": 1
+}
