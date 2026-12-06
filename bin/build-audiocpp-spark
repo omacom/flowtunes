@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+
+# Run on the Spark. Build only the ACE-Step runtime against its installed
+# CUDA toolkit; no system packages, model files, or services are changed.
+revision=6f2aa494b0a129401d0b853b51b318d697c8e9b3
+runtime_root="${FLOWTUNES_RUNTIME_ROOT:-$HOME/.local/share/flowtunes/audiocpp}"
+source_dir="$runtime_root/source-$revision"
+build_dir="$runtime_root/build-$revision"
+cuda_root="${FLOWTUNES_CUDA_ROOT:-/usr/local/cuda}"
+
+test -x "$cuda_root/bin/nvcc"
+mkdir -p "$runtime_root"
+if [[ ! -d "$source_dir" ]]; then
+  git clone --no-checkout --filter=blob:none https://github.com/0xShug0/audio.cpp.git "$source_dir"
+fi
+test "$(git -C "$source_dir" config --get remote.origin.url)" = https://github.com/0xShug0/audio.cpp.git
+if [[ -f "$source_dir/CMakeLists.txt" ]]; then
+  git -C "$source_dir" diff --quiet
+  git -C "$source_dir" diff --cached --quiet
+else
+  # A fresh --no-checkout clone has no working tree yet.
+  test "$(ls -A "$source_dir")" = .git
+fi
+git -C "$source_dir" checkout --detach "$revision"
+git -C "$source_dir" submodule update --init --recursive --depth 1
+
+cmake -S "$source_dir" -B "$build_dir" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_COMPILER="$cuda_root/bin/nvcc" \
+  -DCMAKE_CUDA_ARCHITECTURES=121 \
+  -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
+  -DAUDIOCPP_MODEL_SET=custom \
+  -DAUDIOCPP_MODELS=ace_step \
+  -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF \
+  -DENGINE_ENABLE_CUDA=ON \
+  -DENGINE_ENABLE_VULKAN=OFF \
+  -DENGINE_BUILD_TESTS=OFF
+cmake --build "$build_dir" --parallel "${FLOWTUNES_BUILD_JOBS:-8}" --target audiocpp_cli audiocpp_server
+printf 'Runtime built in %s/bin\n' "$build_dir"

@@ -4,14 +4,18 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <functional>
 
+#include "musicconnection.h"
+
 class Models;
 class QNetworkReply;
+class QProcess;
 
 // An endless run of tunes in one genre. While a genre is picked, it has the
 // music model make one tune after another, always keeping two ready behind
@@ -91,6 +95,8 @@ public:
     int retryDelayMs = 3000;
     // A model asked to start that is still stopped after this long didn't start.
     int startGraceMs = 20000;
+    // A remote GPU can be busy, but a job must eventually finish or fail.
+    int jobTimeoutMs = 15 * 60 * 1000;
     // A tune's shape: how loud each part of it is from start to end, as
     // `waveBars` levels from 0 to 1, out of its sound as 16-bit mono samples.
     static QVariantList shapeOf(const QByteArray &samples);
@@ -138,12 +144,16 @@ private:
     // in the middle of the flow. `again` tries a start that failed.
     void pump(bool again = false);
     void compose();
+    void composeAudioCpp();
+    void encodeAudioCpp(const QByteArray &wav, bool sung);
+    void cancelDirectRequest();
     void render(Track track, const QJsonObject &body, bool sung);
+    void save(Track track, const QByteArray &sound, bool sung);
     bool effectiveLyrics() const;
     // Hands the model a job, follows it until it's done, and gives its result to `done`.
     void submit(const QString &path, const QJsonObject &body, Done done);
     void poll();
-    void cancelJob(const QString &id);
+    void cancelJob(const QString &id, const MusicConnection &server);
     // Reads a tune's shape with ffmpeg, then queues it.
     void shape(Track track);
     void enqueue(const Track &track);
@@ -160,6 +170,7 @@ private:
     QTimer m_poll;
     QTimer m_again;
     QTimer m_patience;
+    QTimer m_jobDeadline;
     // Tunes that couldn't be made in a row, and why the last one couldn't.
     int m_failures = 0;
     QString m_trouble;
@@ -172,7 +183,6 @@ private:
 
     QString m_genre;
     bool m_lyrics = false;
-    bool m_lastVocals = true;
     QString m_language = "en";
     Track m_current;
     QList<Track> m_queue;
@@ -187,6 +197,10 @@ private:
     bool m_asked = false;
     QString m_error;
     QString m_job;
+    MusicConnection m_server;
+    QPointer<QNetworkReply> m_directReply;
+    QPointer<QProcess> m_encoder;
+    QString m_modelIdentity;
     Done m_done;
     // Which flow is in hand: answers to an earlier one's requests are dropped.
     int m_run = 0;

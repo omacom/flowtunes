@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+  printf 'Usage: %s /absolute/path/to/ace-step-xl-turbo.gguf\n' "$0" >&2
+  exit 2
+fi
+revision=6f2aa494b0a129401d0b853b51b318d697c8e9b3
+runtime_root="${FLOWTUNES_RUNTIME_ROOT:-$HOME/.local/share/flowtunes/audiocpp}"
+binary="$runtime_root/build-$revision/bin/audiocpp_cli"
+model_path="$(realpath -e "$1")"
+test -x "$binary"
+result_dir="$(mktemp -d "$runtime_root/validation-XXXXXXXX")"
+printf 'Validating the model; audio and logs go to %s\n' "$result_dir"
+
+if "$binary" --task gen --family ace_step --model "$model_path" \
+  --backend cuda --task-route text2music \
+  --text 'warm lo-fi jazz, mellow Rhodes piano, brushed drums, instrumental' \
+  --lyrics '[Instrumental]' --duration-seconds 10 --seed 42 \
+  --num-inference-steps 8 \
+  --load-option ace_step.dit_model_path=acestep-v15-xl-turbo \
+  --session-option ace_step.mem_saver=true \
+  --out "$result_dir/sample.wav" --log > "$result_dir/runtime.log" 2>&1; then
+  tail -n 25 "$result_dir/runtime.log"
+  python3 - "$result_dir/sample.wav" <<'PY'
+import array
+import sys
+import wave
+
+with wave.open(sys.argv[1], 'rb') as audio:
+    duration = audio.getnframes() / audio.getframerate()
+    print('WAV:', audio.getnchannels(), 'channels,', audio.getframerate(), 'Hz,', round(duration, 2), 'seconds')
+    if audio.getsampwidth() != 2 or not 5 <= duration <= 20:
+        raise SystemExit('Unexpected validation WAV format or duration')
+    samples = array.array('h', audio.readframes(audio.getnframes()))
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    if not samples or max(map(abs, samples)) == 0:
+        raise SystemExit('Validation audio is empty or silent')
+    print('Non-silent PCM16 output:', sys.argv[1])
+PY
+else
+  result=$?
+  tail -n 60 "$result_dir/runtime.log"
+  exit "$result"
+fi

@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+  printf 'Usage: %s /absolute/path/to/ace-step-xl-turbo.gguf\n' "$0" >&2
+  exit 2
+fi
+
+# A dedicated user service with a loopback-only listener. Tailscale routing
+# is deliberately a separate command so deployment never replaces routes.
+python3 - "$1" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+
+revision = '6f2aa494b0a129401d0b853b51b318d697c8e9b3'
+home = Path.home()
+root = Path(os.environ.get('FLOWTUNES_RUNTIME_ROOT') or home / '.local/share/flowtunes/audiocpp').expanduser().resolve()
+binary = root / f'build-{revision}/bin/audiocpp_server'
+model = Path(sys.argv[1]).resolve(strict=True)
+if not os.access(binary, os.X_OK):
+    raise SystemExit('Build the audio.cpp runtime first')
+config = {
+    'host': '127.0.0.1', 'port': 8086, 'backend': 'cuda', 'device': 0,
+    'threads': 8, 'lazy_load': True, 'max_loaded_models': 1,
+    'busy_timeout_ms': 900000, 'ui': False, 'ui_management': False,
+    'log_request_body': False, 'max_request_body_bytes': 1048576,
+    'models': [{
+        'id': 'ace-xl', 'family': 'ace_step', 'path': str(model),
+        'task': 'gen', 'mode': 'offline',
+        'load_options': {'dit_model_path': 'acestep-v15-xl-turbo'},
+        'session_options': {'ace_step.mem_saver': True},
+        'default_request_options': {'duration_sec': 180, 'num_inference_steps': 8},
+    }],
+}
+def unit_path(path, command=False):
+    # systemd expands specifiers in all paths and environment variables in
+    # command arguments. Quote paths so custom roots can contain spaces.
+    text = str(path).replace('%', '%%')
+    if command:
+        text = text.replace('$', '$$')
+    return json.dumps(text, ensure_ascii=False)
+
+unit = f'''[Unit]
+Description=Flowtunes ACE-Step XL music server
+After=network.target
+
+[Service]
+ExecStart={unit_path(binary)} --config {unit_path(root / 'server.json', command=True)} --log --log-file {unit_path(root / 'server.log', command=True)}
+WorkingDirectory={str(root).replace('%', '%%')}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+'''
+files = {
+    root / 'server.json': json.dumps(config, indent=2) + '\n',
+    home / '.config/systemd/user/flowtunes-music.service': unit,
+}
+# Refuse conflicting files before changing either one.
+for path, text in files.items():
+    if path.exists() and path.read_text() != text:
+        raise SystemExit(f'Refusing to overwrite an existing configuration: {path}')
+for path, text in files.items():
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('x') as output:
+            output.write(text)
+PY
+systemctl --user daemon-reload
+systemctl --user enable --now flowtunes-music.service
+systemctl --user is-active flowtunes-music.service

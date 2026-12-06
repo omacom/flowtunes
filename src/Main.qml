@@ -21,6 +21,7 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property var flow: backend.flow
     readonly property var models: backend.models
+    readonly property var remote: models.remote
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
     readonly property color line: theme.colors.selection
 
@@ -161,6 +162,7 @@ ApplicationWindow {
     onClosing: flow.stop()
 
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Ctrl+R"; enabled: !serverSheet.opened; onActivated: serverSheet.open() }
     Shortcut {
         sequence: "M"
         enabled: !["noEngine", "none"].includes(win.models.state) && !sheet.opened
@@ -467,6 +469,12 @@ ApplicationWindow {
                 color: win.models.error !== "" ? theme.colors.red : win.muted
                 visible: text !== ""
                 text: win.models.error !== "" ? win.models.error : win.models.reason
+            }
+            FlowButton {
+                Layout.alignment: Qt.AlignHCenter
+                objectName: "connectServer"
+                text: qsTr("Connect a music server")
+                onClicked: serverSheet.open()
             }
         }
 
@@ -819,6 +827,7 @@ ApplicationWindow {
                     { keys: "G", action: qsTr("Pick another genre"), shown: true },
                     { keys: "L", action: qsTr("Turn the lyrics on or off"), shown: win.models.vocals },
                     { keys: "M", action: qsTr("Show the music model"), shown: true },
+                    { keys: "Ctrl+R", action: qsTr("Connect a music server"), shown: true },
                     { keys: "?", action: qsTr("Show or hide the shortcuts"), shown: true },
                     { keys: "Q", action: qsTr("Quit"), shown: true }
                 ].filter(row => row.shown)
@@ -897,6 +906,12 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
+            FlowButton {
+                Layout.fillWidth: true
+                text: qsTr("Connect a music server")
+                onClicked: { sheet.close(); serverSheet.open() }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -929,7 +944,8 @@ ApplicationWindow {
                     const language = translator.language
                     switch (win.models.state) {
                     case "ready":
-                        return !sheet.local ? qsTr("Running on %1, shared over your tailnet.").arg(win.models.host)
+                        return !sheet.local ? (win.remote.enabled ? qsTr("Music is generated on %1 over LAN or Tailscale.").arg(win.models.host)
+                                                                 : qsTr("Running on %1, shared over your tailnet.").arg(win.models.host))
                             : win.models.heldGib > 0 ? (win.models.memoryIsVram ? qsTr("Running, using %1 GB of VRAM.") : qsTr("Running, using %1 GB of memory.")).arg(win.gb(win.models.heldGib, language))
                             : qsTr("Running.")
                     case "starting":
@@ -1103,6 +1119,136 @@ ApplicationWindow {
                         text: qsTr("Use")
                         onClicked: sheet.use(modelData.id)
                     }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: serverSheet
+        objectName: "serverSheet"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(win.width - 32, 520)
+        height: Math.min(win.height - 32, serverContent.implicitHeight + padding * 2)
+        modal: true
+        focus: true
+        padding: 24
+        onAboutToShow: {
+            serverUrl.text = win.remote.endpoint
+            serverKey.text = win.remote.keyFile
+            serverType.currentIndex = win.remote.api === "audiocpp" ? 2 : win.remote.vocals ? 0 : 1
+            serverModel.text = win.remote.modelId
+        }
+        background: Rectangle {
+            color: theme.background
+            border.color: win.line
+            radius: theme.radius
+        }
+        ScrollView {
+            anchors.fill: parent
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                id: serverContent
+                width: parent.width
+                spacing: 10
+                Label {
+                    text: qsTr("Music server")
+                    font.pixelSize: 22
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Generate music on a DGX Spark or another server over LAN or Tailscale. Your tunes are saved on this computer.")
+                    color: win.muted
+                }
+                Label { text: qsTr("Server URL") }
+                TextField {
+                    id: serverUrl
+                    objectName: "serverUrl"
+                    Layout.fillWidth: true
+                    placeholderText: "https://spark.example.ts.net/local-ai/ace-step"
+                    selectByMouse: true
+                    Accessible.name: qsTr("Server URL")
+                }
+                Label { text: qsTr("API key file (optional)") }
+                TextField {
+                    id: serverKey
+                    objectName: "serverKey"
+                    Layout.fillWidth: true
+                    placeholderText: "~/.config/flowtunes/server.key"
+                    selectByMouse: true
+                    Accessible.name: qsTr("API key file (optional)")
+                }
+                Label { text: qsTr("Server type") }
+                ComboBox {
+                    id: serverType
+                    objectName: "serverType"
+                    Layout.fillWidth: true
+                    model: ["ACE-Step (ace-server)", "Stable Audio (sa3-server)", "ACE-Step (audio.cpp)"]
+                    Accessible.name: qsTr("Server type")
+                }
+                Label {
+                    visible: serverType.currentIndex === 2
+                    text: qsTr("Model ID")
+                }
+                TextField {
+                    id: serverModel
+                    objectName: "serverModel"
+                    Layout.fillWidth: true
+                    visible: serverType.currentIndex === 2
+                    placeholderText: "ace-xl"
+                    selectByMouse: true
+                    Accessible.name: qsTr("Model ID")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: 12
+                    color: win.muted
+                    text: serverType.currentIndex === 2
+                        ? qsTr("Use the ACE-Step model ID from audio.cpp's /v1/models endpoint. This music API is separate from text models.")
+                        : qsTr("Use a music server from omarchy-local-ai. A text model in LM Studio or Ollama cannot synthesize these tracks. The key stays in its file.")
+                }
+                Label {
+                    objectName: "serverMessage"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    visible: text !== ""
+                    text: win.remote.testing ? qsTr("Testing connection…") : win.remote.message
+                }
+                FlowButton {
+                    id: serverSave
+                    objectName: "saveServer"
+                    Layout.fillWidth: true
+                    highlighted: true
+                    enabled: !win.models.working && !win.remote.testing
+                    text: qsTr("Use and test server")
+                    background: Rectangle {
+                        implicitHeight: 40
+                        color: theme.accent
+                        radius: theme.radius
+                        opacity: serverSave.enabled ? (serverSave.down ? 0.85 : 1) : 0.4
+                    }
+                    onClicked: {
+                        const saved = serverType.currentIndex === 2
+                            ? win.remote.configureAudioCpp(serverUrl.text, serverKey.text, serverModel.text)
+                            : win.remote.configure(serverUrl.text, serverKey.text, serverType.currentIndex === 0)
+                        if (saved)
+                            win.remote.test()
+                    }
+                }
+                FlowButton {
+                    Layout.fillWidth: true
+                    visible: win.remote.enabled
+                    text: qsTr("Use Omarchy model discovery")
+                    onClicked: win.remote.useLocal()
+                }
+                FlowButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Done")
+                    onClicked: serverSheet.close()
                 }
             }
         }

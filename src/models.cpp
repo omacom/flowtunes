@@ -30,6 +30,7 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
       m_command(!command.isEmpty() ? command : QStandardPaths::findExecutable("omarchy-models")),
       m_meminfo(!meminfo.isEmpty() ? meminfo : "/proc/meminfo"),
       m_vramCommand(QStandardPaths::findExecutable("nvidia-smi")) {
+    connect(&m_remote, &RemoteServer::selectionChanged, this, [this] { measure(true); });
     // The engine replaces its files whole, which drops a file watch, so the
     // watch is armed again after every change.
     m_debounce.setSingleShot(true);
@@ -110,7 +111,7 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
     // here means a newly installed engine's models show without a restart.
     // Its result arrives through the watched files, and a refresh that fails
     // is nothing to tell the user about.
-    if (!m_command.isEmpty()) {
+    if (!m_command.isEmpty() && !m_remote.enabled()) {
         QProcess refresh;
         refresh.setProgram(m_command);
         refresh.setArguments({"refresh", "--quiet"});
@@ -330,6 +331,17 @@ Models::Discovery Models::discover(const QJsonObject &status, const QJsonArray &
     found.loadSeconds = row.value("expected_load_seconds").toDouble();
     offerOthers();
 
+    // Remote memory is independent of this machine's capacity and holders.
+    if (!found.host.isEmpty()) {
+        found.needGib = 0;
+        found.freeGib = -1;
+        found.totalGib = 0;
+        found.memoryIsVram = false;
+        found.diskGib = 0;
+        found.state = row.value("unit").toString() == "active" ? "ready" : "installed";
+        return found;
+    }
+
     // What else runs on this machine, and holds memory: a paired host's
     // models hold theirs elsewhere.
     for (auto it = models.begin(); it != models.end(); ++it) {
@@ -407,19 +419,16 @@ Models::Discovery Models::discover(const QJsonObject &status, const QJsonArray &
 }
 
 QString Models::origin() const {
+    if (m_remote.enabled())
+        return m_remote.endpoint();
     // The engine's endpoint is the OpenAI base, ending in /v1; the model's
     // own API lives beside it.
-    QUrl url(m_found.endpoint);
-    if (!url.isValid() || url.host().isEmpty())
-        return {};
-    QString path = url.path();
-    if (path.endsWith("/v1"))
-        path.chop(3);
-    url.setPath(path);
-    return url.toString(QUrl::StripTrailingSlash);
+    return MusicConnection::normalizedOrigin(m_found.endpoint);
 }
 
 QByteArray Models::key() const {
+    if (m_remote.enabled())
+        return m_remote.connection().key;
     const QString host = m_found.id.contains('/') ? m_found.id.section('/', 0, 0) : QString();
     static const QRegularExpression name("^[a-z0-9-]+$");
     if (!host.isEmpty() && !name.match(host).hasMatch())
@@ -489,6 +498,8 @@ void Models::remove() {
 }
 
 void Models::use(const QString &id) {
+    if (m_remote.enabled())
+        return;
     QVariantMap picked;
     for (const QVariant &value : m_found.others)
         if (value.toMap().value("id").toString() == id)
@@ -501,14 +512,20 @@ void Models::use(const QString &id) {
     if (!picked.value("installed").toBool())
         commands << QStringList{"use", id, "--detach"};
     QSettings().setValue("model", id);
-    rediscover();
+    // Reserve the switch commands before changed() lets Flow start the
+    // selected model; otherwise its start can displace this stop.
     if (!commands.isEmpty())
         run(commands);
+    rediscover();
 }
 
 void Models::checkMemory() { measure(true); }
 
 void Models::measure(bool always) {
+    if (m_remote.enabled()) {
+        rediscover();
+        return;
+    }
     QFile meminfo(m_meminfo);
     const Memory ram = memoryOf(meminfo.open(QIODevice::ReadOnly) ? meminfo.readAll() : QByteArray());
     m_memory.ramFreeGib = ram.freeGib;
@@ -606,7 +623,18 @@ void Models::reload() {
 }
 
 void Models::rediscover() {
-    const Discovery found = discover(m_status, m_list, !m_command.isEmpty(), m_memory, QSettings().value("model").toString());
+    Discovery found;
+    if (m_remote.enabled()) {
+        found.state = "ready";
+        found.id = "remote:" + m_remote.api() + ':' + m_remote.modelId();
+        found.name = m_remote.api() == "audiocpp" ? tr("Remote audio.cpp: %1").arg(m_remote.modelId())
+                                                : m_remote.vocals() ? tr("Remote ACE-Step") : tr("Remote Stable Audio");
+        found.host = QUrl(m_remote.endpoint()).host();
+        found.endpoint = m_remote.endpoint();
+        found.vocals = m_remote.vocals();
+    } else {
+        found = discover(m_status, m_list, !m_command.isEmpty(), m_memory, QSettings().value("model").toString());
+    }
     if (found == m_found)
         return;
     m_found = found;
@@ -631,6 +659,8 @@ void Models::hold() {
 void Models::release() {
     m_hold.closeWriteChannel();
     m_hold.waitForFinished(1000);
+    if (!m_found.host.isEmpty())
+        return;
     QStringList running;
     const QJsonObject models = m_status.value("models").toObject();
     for (auto it = models.begin(); it != models.end(); ++it) {
