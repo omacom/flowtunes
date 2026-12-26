@@ -15,6 +15,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringDecoder>
+#include <QTemporaryFile>
+#include <QUrlQuery>
 #include <QtEndian>
 #include <algorithm>
 #include <memory>
@@ -25,6 +27,24 @@
 namespace {
 
 QJsonObject parse(const QByteArray &body) { return QJsonDocument::fromJson(body).object(); }
+
+bool answered(const QNetworkReply *reply) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    return reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+}
+
+QString requestError(const QNetworkReply *reply) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    return status >= 300 ? QString("HTTP %1").arg(status) : reply->errorString();
+}
+
+QString jobPath(const QString &id, bool result = false) {
+    QUrlQuery query;
+    query.addQueryItem("id", id);
+    if (result)
+        query.addQueryItem("result", "1");
+    return "/job?" + query.toString(QUrl::FullyEncoded);
+}
 
 // Keeps the app running for as long as the request it's given to is out,
 // even when its window has closed.
@@ -45,12 +65,19 @@ Flow::Flow(Models *models, const QString &musicFolder, QObject *parent)
     connect(&m_poll, &QTimer::timeout, this, &Flow::poll);
     m_again.setSingleShot(true);
     connect(&m_again, &QTimer::timeout, this, [this] { pump(); });
-    m_lastVocals = m_models->vocals();
-    connect(m_models, &Models::changed, this, [this] {
-        const bool vocals = m_models->vocals();
-        if (vocals != m_lastVocals) {
-            m_lastVocals = vocals;
-            if (!m_genre.isEmpty() && m_lyrics) {
+    m_jobDeadline.setSingleShot(true);
+    connect(&m_jobDeadline, &QTimer::timeout, this, [this] {
+        fail(tr("The music server took too long to finish the tune."));
+    });
+    const auto identity = [this] {
+        return m_models->id() + '\n' + m_models->origin() + '\n' + QString::number(m_models->vocals());
+    };
+    m_modelIdentity = identity();
+    connect(m_models, &Models::changed, this, [this, identity] {
+        const QString selected = identity();
+        if (selected != m_modelIdentity) {
+            m_modelIdentity = selected;
+            if (!m_genre.isEmpty()) {
                 const Track playing = m_current;
                 const int number = m_number;
                 reset();
@@ -307,10 +334,7 @@ void Flow::playbackFailed(const QString &why) {
 }
 
 QNetworkReply *Flow::send(const QString &method, const QString &path, const QJsonObject &body) {
-    QNetworkRequest request(QUrl(m_models->origin() + path));
-    request.setRawHeader("Authorization", "Bearer " + m_models->key());
-    // A server that has stopped answering fails the tune rather than hanging the flow.
-    request.setTransferTimeout(30000);
+    QNetworkRequest request = m_server.request(path);
     if (method == "GET")
         return m_network.get(request);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -358,9 +382,22 @@ void Flow::pump(bool again) {
 }
 
 void Flow::compose() {
+    m_server = {m_models->origin(), m_models->key()};
+    if (m_server.origin.isEmpty()) {
+        fail(tr("The music server URL is invalid."));
+        return;
+    }
+    if (m_models->remote()->enabled() && !m_models->remote()->keyFile().isEmpty() && m_server.key.isEmpty()) {
+        fail(tr("The music server key file is empty or unreadable."));
+        return;
+    }
     m_composing = true;
     m_filling = true;
     emit changed();
+    if (m_models->remote()->enabled() && m_models->remote()->api() == "audiocpp") {
+        composeAudioCpp();
+        return;
+    }
     // An instrumental-only model has no lyric-writing stage: render straight from the caption.
     if (!m_models->vocals()) {
         Track track;
@@ -414,41 +451,137 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
             fail(tr("The tune couldn't be made"));
             return;
         }
-        const QByteArray named = titled(sound, track.title);
-        // Among the genre's tunes, under a name none of them has, and
-        // whole or not at all.
-        const QString tunes = folder(m_genre);
-        QString name = fileName(QDateTime::currentDateTime(), track.bpm, track.key, sung);
-        for (int copy = 2; QFile::exists(tunes + "/" + name); ++copy)
-            name = name.section('.', 0, -2).section('_', 0, 0) + QString("_%1.mp3").arg(copy);
-        track.path = tunes + "/" + name;
-        QSaveFile file(track.path);
-        file.setDirectWriteFallback(false);
-        if (!QDir().mkpath(tunes) || !file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
-            fail(tr("Couldn't save the tune in %1").arg(tunes));
-            return;
-        }
-        shape(track);
+        save(track, sound, sung);
     });
 }
 
+void Flow::save(Track track, const QByteArray &sound, bool sung) {
+    const QByteArray named = titled(sound, track.title);
+    // Among the genre's tunes, under a name none of them has, and whole or not at all.
+    const QString tunes = folder(m_genre);
+    QString name = fileName(QDateTime::currentDateTime(), track.bpm, track.key, sung);
+    for (int copy = 2; QFile::exists(tunes + "/" + name); ++copy)
+        name = name.section('.', 0, -2).section('_', 0, 0) + QString("_%1.mp3").arg(copy);
+    track.path = tunes + "/" + name;
+    QSaveFile file(track.path);
+    file.setDirectWriteFallback(false);
+    if (!QDir().mkpath(tunes) || !file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
+        fail(tr("Couldn't save the tune in %1").arg(tunes));
+        return;
+    }
+    shape(track);
+}
+
+void Flow::composeAudioCpp() {
+    const bool sung = effectiveLyrics();
+    const QJsonObject body{{"model", m_models->remote()->modelId()}, {"request", QJsonObject{
+        {"text", Genres::caption(m_genre, *QRandomGenerator::global(), sung)}, {"task_route", "text2music"},
+        {"lyrics", sung ? "" : "[Instrumental]"}, {"language", m_language.section('-', 0, 0)},
+        {"duration_seconds", trackSeconds}}}};
+    QNetworkRequest request = m_server.request("/v1/tasks/run");
+    // Unlike ace-server, audio.cpp holds the request until the song is made.
+    request.setTransferTimeout(jobTimeoutMs);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    QNetworkReply *reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    m_directReply = reply;
+    m_jobDeadline.start(jobTimeoutMs);
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        // A 180-second stereo PCM16 WAV at 48 kHz is about 35 MB before Base64.
+        if (reply->bytesAvailable() > 128 * 1024 * 1024)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sung, run = m_run] {
+        reply->deleteLater();
+        if (m_directReply == reply)
+            m_directReply.clear();
+        if (run != m_run)
+            return;
+        if (!answered(reply)) {
+            fail(tr("The music model didn't answer: %1").arg(requestError(reply)));
+            return;
+        }
+        const QJsonObject result = parse(reply->readAll());
+        const QByteArray wav = QByteArray::fromBase64(result.value("audio").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        if (wav.size() < 44 || !wav.startsWith("RIFF") || wav.mid(8, 4) != "WAVE") {
+            fail(tr("The audio.cpp server returned no valid WAV audio."));
+            return;
+        }
+        encodeAudioCpp(wav, sung);
+    });
+}
+
+void Flow::encodeAudioCpp(const QByteArray &wav, bool sung) {
+    auto input = std::make_shared<QTemporaryFile>();
+    if (!input->open() || input->write(wav) != wav.size() || !input->flush()) {
+        fail(tr("Couldn't prepare the generated audio for MP3 encoding."));
+        return;
+    }
+    auto *encoder = new QProcess(this);
+    m_encoder = encoder;
+    encoder->setStandardErrorFile(QProcess::nullDevice());
+    connect(encoder, &QProcess::finished, this, [this, encoder, input, sung, run = m_run](int code, QProcess::ExitStatus status) {
+        encoder->deleteLater();
+        if (m_encoder == encoder)
+            m_encoder.clear();
+        if (run != m_run)
+            return;
+        const QByteArray mp3 = encoder->readAllStandardOutput();
+        if (code != 0 || status != QProcess::NormalExit || mp3.isEmpty()) {
+            fail(tr("FFmpeg couldn't encode the generated audio as MP3."));
+            return;
+        }
+        m_jobDeadline.stop();
+        Track track;
+        track.made = true;
+        track.title = Genres::title(m_genre, *QRandomGenerator::global());
+        save(track, mp3, sung);
+    });
+    connect(encoder, &QProcess::errorOccurred, this, [this, encoder, input, run = m_run](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        encoder->deleteLater();
+        if (m_encoder == encoder)
+            m_encoder.clear();
+        if (run == m_run)
+            fail(tr("FFmpeg is required to save audio.cpp music as MP3."));
+    });
+    encoder->start("ffmpeg", {"-loglevel", "error", "-i", input->fileName(), "-f", "mp3", "-"});
+}
+
+void Flow::cancelDirectRequest() {
+    if (m_directReply) {
+        QNetworkReply *reply = m_directReply;
+        m_directReply.clear();
+        reply->abort();
+    }
+    if (m_encoder) {
+        QProcess *encoder = m_encoder;
+        m_encoder.clear();
+        encoder->kill();
+        encoder->waitForFinished(500);
+    }
+    // audio.cpp has no ace-server job/cancel endpoint. Closing the request
+    // drops its result; cancellation of backend inference is runtime-dependent.
+}
+
 void Flow::submit(const QString &path, const QJsonObject &body, Done done) {
+    m_jobDeadline.start(jobTimeoutMs);
     m_done = std::move(done);
     QNetworkReply *reply = send("POST", path, body);
     // The app stays until the job has a name, so one handed over as the
     // window closes can still be called off.
     new Stay(reply);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, run = m_run] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, run = m_run, server = m_server] {
         reply->deleteLater();
         const QString id = parse(reply->readAll()).value("id").toString();
         if (run != m_run) {
             // The flow moved on while the job was being handed over.
             if (!id.isEmpty())
-                cancelJob(id);
+                cancelJob(id, server);
             return;
         }
-        if (reply->error() != QNetworkReply::NoError) {
-            fail(tr("The music model didn't answer: %1").arg(reply->errorString()));
+        if (!answered(reply)) {
+            fail(tr("The music model didn't answer: %1").arg(requestError(reply)));
         } else if (id.isEmpty()) {
             fail(tr("The tune couldn't be made"));
         } else {
@@ -461,13 +594,13 @@ void Flow::submit(const QString &path, const QJsonObject &body, Done done) {
 void Flow::poll() {
     if (m_job.isEmpty())
         return;
-    QNetworkReply *reply = send("GET", "/job?id=" + m_job);
+    QNetworkReply *reply = send("GET", jobPath(m_job));
     connect(reply, &QNetworkReply::finished, this, [this, reply, run = m_run] {
         reply->deleteLater();
         if (run != m_run)
             return;
-        if (reply->error() != QNetworkReply::NoError) {
-            fail(tr("The music model stopped answering: %1").arg(reply->errorString()));
+        if (!answered(reply)) {
+            fail(tr("The music model stopped answering: %1").arg(requestError(reply)));
             return;
         }
         const QString status = parse(reply->readAll()).value("status").toString();
@@ -476,16 +609,17 @@ void Flow::poll() {
         } else if (status != "done") {
             m_poll.start();
         } else {
-            QNetworkReply *result = send("GET", "/job?id=" + m_job + "&result=1");
+            QNetworkReply *result = send("GET", jobPath(m_job, true));
             connect(result, &QNetworkReply::finished, this, [this, result, run] {
                 result->deleteLater();
                 if (run != m_run)
                     return;
-                if (result->error() != QNetworkReply::NoError) {
-                    fail(tr("The music model stopped answering: %1").arg(result->errorString()));
+                if (!answered(result)) {
+                    fail(tr("The music model stopped answering: %1").arg(requestError(result)));
                     return;
                 }
                 m_job.clear();
+                m_jobDeadline.stop();
                 const Done done = std::move(m_done);
                 done(result->readAll());
             });
@@ -493,10 +627,15 @@ void Flow::poll() {
     });
 }
 
-void Flow::cancelJob(const QString &id) {
+void Flow::cancelJob(const QString &id, const MusicConnection &server) {
     // The app stays until the model has heard, even when its window closes,
     // so a tune nobody will hear doesn't keep the GPU busy.
-    QNetworkReply *reply = send("POST", "/job?id=" + id + "&cancel=1");
+    QUrlQuery query;
+    query.addQueryItem("id", id);
+    query.addQueryItem("cancel", "1");
+    QNetworkRequest request = server.request("/job?" + query.toString(QUrl::FullyEncoded));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    QNetworkReply *reply = m_network.post(request, QByteArray("{}"));
     new Stay(reply);
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
 }
@@ -600,11 +739,14 @@ void Flow::advance() {
 }
 
 void Flow::fail(const QString &error) {
+    ++m_run;
+    cancelDirectRequest();
+    m_jobDeadline.stop();
     m_composing = false;
     m_filling = false;
     // A job that's given up on, one that timed out say, isn't left running.
     if (!m_job.isEmpty())
-        cancelJob(m_job);
+        cancelJob(m_job, m_server);
     m_job.clear();
     m_poll.stop();
     m_unsung = 0;
@@ -626,6 +768,8 @@ void Flow::fail(const QString &error) {
 
 void Flow::reset() {
     ++m_run;
+    cancelDirectRequest();
+    m_jobDeadline.stop();
     m_poll.stop();
     m_again.stop();
     m_patience.stop();
@@ -635,7 +779,7 @@ void Flow::reset() {
     m_stalled = false;
     m_trouble.clear();
     if (!m_job.isEmpty())
-        cancelJob(m_job);
+        cancelJob(m_job, m_server);
     m_job.clear();
     m_done = nullptr;
     m_current = {};

@@ -1,0 +1,61 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 1 || "$1" != svc:* ]]; then
+  printf 'Usage: %s svc:existing-tailscale-service\n' "$0" >&2
+  exit 2
+fi
+
+python3 - "$1" <<'PY'
+import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import urllib.request
+
+service = sys.argv[1]
+target = 'http://127.0.0.1:8086'
+with urllib.request.urlopen(target + '/health', timeout=10) as response:
+    if json.load(response).get('status') != 'ok':
+        raise SystemExit('The audio.cpp server is not healthy')
+with urllib.request.urlopen(target + '/v1/models', timeout=10) as response:
+    models = json.load(response).get('data', [])
+if not any(m.get('id') == 'ace-xl' and m.get('family') == 'ace_step' and m.get('task') == 'gen' for m in models):
+    raise SystemExit('The expected ACE-Step model is not registered')
+
+def status():
+    return json.loads(subprocess.check_output(['tailscale', 'serve', 'status', '--json']))
+
+before = status()
+current = before.get('Services', {}).get(service)
+if not current:
+    raise SystemExit('Create the named Tailscale service first; this script only adds a route')
+for web in current.get('Web', {}).values():
+    for path, handler in web.get('Handlers', {}).items():
+        if path.rstrip('/') == '/music' and handler.get('Proxy') != target:
+            raise SystemExit('Refusing to replace an existing /music route')
+
+root = Path.home() / '.local/share/flowtunes/audiocpp'
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+backup = root / f'tailscale-serve-before-{stamp}.json'
+with os.fdopen(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as output:
+    json.dump(before, output, indent=2)
+
+command = ['tailscale', 'serve', '--service=' + service, '--https=443', '--set-path=/music', '--yes', target]
+result = subprocess.run(command, capture_output=True, text=True)
+if result.returncode and 'Access denied' in result.stderr:
+    result = subprocess.run(['sudo', '-n', *command], capture_output=True, text=True)
+if result.returncode:
+    raise SystemExit(result.stderr or result.stdout or 'Tailscale route update failed')
+after = status()
+for name, config in before.get('Services', {}).items():
+    for host, web in config.get('Web', {}).items():
+        handlers = after['Services'][name]['Web'][host]['Handlers']
+        for path, handler in web.get('Handlers', {}).items():
+            if handlers.get(path) != handler:
+                raise SystemExit(f'An existing route changed unexpectedly; saved configuration: {backup}')
+print(result.stdout.strip())
+print('Existing routes preserved. Configuration snapshot:', backup)
+PY

@@ -193,6 +193,13 @@ struct FakeServer : QObject {
     QHash<QString, bool> worded;
     int jobs = 0;
     QHash<QString, QString> kinds;
+    QList<QByteArray> headers;
+    QString prefix;
+    int httpStatus = 200;
+    int submitDelayMs = 0;
+    QByteArray props = R"({"models":{"lm":["lm.gguf"],"embedding":["embedding.gguf"],"dit":["dit.gguf"],"vae":["vae.gguf"]}})";
+    QJsonArray audioCppModels;
+    QByteArray audioCppWav;
 
     FakeServer() {
         server.listen(QHostAddress::LocalHost);
@@ -214,11 +221,18 @@ struct FakeServer : QObject {
                     const QList<QByteArray> request = head.first().split(' ');
                     const QString method = request.value(0), path = request.value(1);
                     requests << method + " " + path;
+                    headers << buffer->left(end);
                     bodies << QJsonDocument::fromJson(buffer->mid(end + 4, length)).object();
-                    const QByteArray body = answer(method, path);
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size())
-                                  + "\r\nConnection: close\r\n\r\n" + body);
-                    socket->disconnectFromHost();
+                    const QByteArray body = answer(method, path.mid(prefix.size()));
+                    const auto respond = [this, socket, body] {
+                        socket->write("HTTP/1.1 " + QByteArray::number(httpStatus) + " Response\r\nContent-Length: " + QByteArray::number(body.size())
+                                      + "\r\nLocation: /redirected\r\nConnection: close\r\n\r\n" + body);
+                        socket->disconnectFromHost();
+                    };
+                    if (method == "POST" && !path.contains("cancel=1") && submitDelayMs > 0)
+                        QTimer::singleShot(submitDelayMs, socket, respond);
+                    else
+                        respond();
                     buffer->clear();
                 });
                 connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -227,6 +241,12 @@ struct FakeServer : QObject {
     }
 
     QByteArray answer(const QString &method, const QString &path) {
+        if (path == "/v1/models")
+            return QJsonDocument(QJsonObject{{"data", audioCppModels}}).toJson();
+        if (method == "POST" && path == "/v1/tasks/run")
+            return QJsonDocument(QJsonObject{{"audio", QString::fromLatin1(audioCppWav.toBase64())}, {"sample_rate", 44100}, {"channels", 1}}).toJson();
+        if (path == "/props")
+            return props;
         if (method == "POST" && (path == "/lm" || path == "/synth")) {
             const QString id = QString::number(++jobs);
             kinds[id] = path;
@@ -261,9 +281,9 @@ void engineWith(const QString &folder, const QString &unit, const QString &origi
 }
 
 // A second of a real MP3, as the model would render one.
-QByteArray tone() {
+QByteArray tone(const QString &format = "mp3") {
     QProcess ffmpeg;
-    ffmpeg.start("ffmpeg", {"-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "mp3", "-"});
+    ffmpeg.start("ffmpeg", {"-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", format, "-"});
     ffmpeg.waitForFinished();
     return ffmpeg.readAllStandardOutput();
 }
@@ -294,6 +314,8 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         QCoreApplication::setOrganizationName("flowtunes");
         QCoreApplication::setApplicationName("flowtunes");
+        QVERIFY(m_settings.isValid());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_settings.path());
         m_tone = tone();
         QVERIFY(m_tone.size() > 1000);
     }
@@ -495,7 +517,8 @@ private slots:
         QTRY_COMPARE(models.heldGib(), 6.5);
         QVERIFY(models.updatable());
         const auto asked = [&]() -> QString {
-            QTest::qWaitFor([&] { return !models.working(); });
+            if (!QTest::qWaitFor([&] { return !models.working(); }))
+                return QString();
             QFile file(dir.path() + "/asked");
             return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
         };
@@ -510,6 +533,37 @@ private slots:
         models.use("xl");
         QCOMPARE(asked(), QString("stop ace\nuse xl --detach\n"));
         QCOMPARE(QSettings().value("model").toString(), QString("xl"));
+    }
+
+    void switchingInstalledModelsStopsTheOldOneBeforeStartingTheNewOne() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.held = true;
+        const QJsonObject status{{"models", QJsonObject{
+            {"ace", QJsonObject{{"kind", "music"}, {"unit", "active"}, {"endpoint", server.origin() + "/v1"}}},
+            {"other", QJsonObject{{"kind", "music"}, {"unit", "inactive"}, {"endpoint", server.origin() + "/v1"}}}}}};
+        QVERIFY(write(dir.path() + "/status.json", QJsonDocument(status).toJson()));
+        QVERIFY(write(dir.path() + "/list.json", R"([
+            {"id":"ace","kind":"music","available":true,"installed":true,"memory_gib":8},
+            {"id":"other","kind":"music","available":true,"installed":true,"memory_gib":8}
+        ])"));
+        QVERIFY(write(dir.path() + "/meminfo", "MemTotal: 33554432 kB\nMemAvailable: 16777216 kB\n"));
+        Models models(dir.path(), dir.path() + "/key", fakeEngine(dir.path()), dir.path() + "/meminfo");
+        Flow flow(&models, dir.path() + "/music");
+        flow.play("jazz");
+        QTRY_COMPARE(server.count("POST /lm"), 1);
+        QVERIFY(flow.track().isEmpty());
+
+        // Both models support vocals and the new one fits without stopping
+        // anything for memory. Flow must still let the old model stop first.
+        models.use("other");
+        QCOMPARE(models.id(), QString("other"));
+        QTRY_VERIFY(!models.working());
+        QFile asked(dir.path() + "/asked");
+        QVERIFY(asked.open(QIODevice::ReadOnly));
+        QCOMPARE(asked.readAll(), QByteArray("stop ace\nstart other\n"));
+        QTRY_COMPARE(server.count("POST /job?id=1&cancel=1"), 1);
+        QVERIFY(flow.error().isEmpty());
     }
 
     void aPairedHostsModelServes() {
@@ -530,6 +584,264 @@ private slots:
         QCOMPARE(models.name(), QString("ACE-Step on studio"));
         QCOMPARE(models.origin(), QString("http://studio:8443/local-ai/ace-step"));
         QCOMPARE(models.key(), QByteArray("theirs"));
+    }
+
+    void remoteUrlsAreValidatedAndPreserveGatewayPaths() {
+        QCOMPARE(MusicConnection::normalizedOrigin(" https://spark.example.ts.net/local-ai/ace/v1/ "),
+                 QString("https://spark.example.ts.net/local-ai/ace"));
+        QCOMPARE(MusicConnection::normalizedOrigin("http://[fd7a:115c:a1e0::1]:8085/"),
+                 QString("http://[fd7a:115c:a1e0::1]:8085"));
+        for (const QString url : {"spark:8085", "file:///tmp/music", "https://user:secret@spark", "http://spark?key=secret",
+                                   "http://spark/#fragment", "http://spark:0", "http://spark:70000"})
+            QVERIFY2(MusicConnection::normalizedOrigin(url).isEmpty(), qPrintable(url));
+    }
+
+    void aRemoteServerWorksWithoutALocalEngine() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.prefix = "/local-ai/music";
+        server.sound = m_tone;
+        const QString key = dir.path() + "/remote.key";
+        QVERIFY(write(key, "remote-secret\n"));
+        Models models(dir.path(), dir.path() + "/key", "/nonexistent-engine");
+        QVERIFY(models.remote()->configure(server.origin() + server.prefix + "/v1/", key, true));
+        QCOMPARE(models.state(), QString("ready"));
+        QCOMPARE(models.freeGib(), -1.0);
+        QVERIFY(models.holders().isEmpty());
+        QCOMPARE(models.key(), QByteArray("remote-secret"));
+        RemoteServer restored;
+        QVERIFY(restored.enabled());
+        QCOMPARE(restored.endpoint(), server.origin() + server.prefix);
+        QCOMPARE(restored.keyFile(), key);
+        QVERIFY(!QSettings().allKeys().contains("remote/key"));
+
+        models.remote()->test();
+        QTRY_VERIFY(!models.remote()->testing());
+        QVERIFY(models.remote()->message().startsWith("Connected."));
+        Flow flow(&models, dir.path() + "/music");
+        flow.play("jazz");
+        QTRY_VERIFY(!flow.track().isEmpty());
+        QVERIFY(QFileInfo::exists(flow.track().toLocalFile()));
+        QVERIFY(server.requests.contains("POST /local-ai/music/lm"));
+        QVERIFY(server.requests.contains("POST /local-ai/music/synth"));
+        for (const QByteArray &head : server.headers)
+            QVERIFY(head.contains("Authorization: Bearer remote-secret"));
+        flow.stop();
+        models.remote()->useLocal();
+        QVERIFY(!models.remote()->enabled());
+        QVERIFY(models.host().isEmpty());
+    }
+
+    void remoteConnectionTestsRejectWrongServersAndRedirects() {
+        QTemporaryDir dir;
+        FakeServer server;
+        RemoteServer remote;
+        QVERIFY(remote.configure(server.origin(), {}, true));
+        for (const auto &[status, expected] : QList<QPair<int, QString>>{{401, "rejected the key"}, {403, "rejected the key"},
+                                                                      {302, "redirected"}, {500, "couldn't be reached"}}) {
+            server.httpStatus = status;
+            remote.test();
+            QTRY_VERIFY(!remote.testing());
+            QVERIFY2(remote.message().contains(expected), qPrintable(remote.message()));
+        }
+        QVERIFY(!server.requests.contains("GET /redirected"));
+        server.httpStatus = 200;
+        server.props = "{\"data\":[{\"id\":\"text-model\"}]}";
+        remote.test();
+        QTRY_VERIFY(!remote.testing());
+        QVERIFY(remote.message().contains("required music models"));
+        server.props = R"({"models":{"dit":["d"],"decoder":["d"],"text_encoder":["t"],"tokenizer":["t"]}})";
+        QVERIFY(remote.configure(server.origin(), {}, false));
+        remote.test();
+        QTRY_VERIFY(!remote.testing());
+        QVERIFY(remote.message().startsWith("Connected."));
+
+        QVERIFY(!remote.configure("https://user:pass@spark", {}, true));
+        QCOMPARE(remote.endpoint(), server.origin());
+        QVERIFY(!remote.configure(server.origin(), dir.path() + "/missing", true));
+        QVERIFY(write(dir.path() + "/bad.key", "key\r\ninjected: header"));
+        QVERIFY(!remote.configure(server.origin(), dir.path() + "/bad.key", true));
+    }
+
+    void switchingServersCancelsLateJobsOnTheirOriginalServer() {
+        QTemporaryDir dir;
+        FakeServer first, second;
+        first.submitDelayMs = 200;
+        first.held = second.held = true;
+        QVERIFY(write(dir.path() + "/first.key", "first-key"));
+        QVERIFY(write(dir.path() + "/second.key", "second-key"));
+        Models models(dir.path(), dir.path() + "/key", "/nonexistent-engine");
+        QVERIFY(models.remote()->configure(first.origin(), dir.path() + "/first.key", true));
+        Flow flow(&models, dir.path() + "/music");
+        flow.play("jazz");
+        QTRY_COMPARE(first.count("POST /lm"), 1);
+        QVERIFY(models.remote()->configure(second.origin(), dir.path() + "/second.key", true));
+        QTRY_COMPARE(second.count("POST /lm"), 1);
+        QTRY_COMPARE(first.count("POST /job?id=1&cancel=1"), 1);
+        QCOMPARE(second.count("POST /job?id=1&cancel=1"), 0);
+        for (const QByteArray &head : first.headers)
+            QVERIFY(head.contains("Authorization: Bearer first-key"));
+        for (const QByteArray &head : second.headers)
+            QVERIFY(head.contains("Authorization: Bearer second-key"));
+        // A different pipeline at the same URL also invalidates the old job,
+        // even when the user's lyrics preference was already off.
+        QVERIFY(models.remote()->configure(second.origin(), dir.path() + "/second.key", false));
+        QTRY_COMPARE(second.count("POST /synth"), 1);
+        QTRY_COMPARE(second.count("POST /job?id=1&cancel=1"), 1);
+        flow.stop();
+        QTRY_COMPARE(second.count("POST /job?id=2&cancel=1"), 1);
+    }
+
+    void remoteJobsHaveADeadlineAndDoNotFallBackToLocalModels() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.held = true;
+        engineWith(dir.path(), "active", "http://127.0.0.1:1");
+        Models models(dir.path(), dir.path() + "/key", fakeEngine(dir.path()));
+        QVERIFY(models.remote()->configure(server.origin(), {}, true));
+        Flow flow(&models, dir.path() + "/music");
+        flow.jobTimeoutMs = 1;
+        flow.retryDelayMs = 1;
+        flow.play("jazz");
+        QTRY_VERIFY(!flow.error().isEmpty());
+        QVERIFY(flow.error().contains("took too long"));
+        QTRY_COMPARE(server.count("POST /job?id=2&cancel=1"), 1);
+        QCOMPARE(models.origin(), server.origin());
+        QVERIFY(models.remote()->enabled());
+        flow.stop();
+    }
+
+    void theServerSheetConfiguresARemoteFromTheWindow() {
+        QTemporaryDir dir;
+        FakeServer server;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Backend backend({dir.path(), dir.path() + "/key", "/nonexistent-engine", dir.path() + "/music", {}});
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(640, 720);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+        auto *sheet = window->findChild<QObject *>("serverSheet");
+        QVERIFY(sheet);
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        auto *url = item(window->contentItem(), "serverUrl");
+        auto *save = item(window->contentItem(), "saveServer");
+        QVERIFY(url);
+        QVERIFY(save);
+        QVERIFY(url->setProperty("text", server.origin()));
+        QTest::mouseClick(window, Qt::LeftButton, {}, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
+        QTRY_VERIFY(backend.models()->remote()->enabled());
+        QTRY_VERIFY(backend.models()->remote()->message().startsWith("Connected."));
+        if (const QString screenshot = qEnvironmentVariable("FLOWTUNES_TEST_SERVER_SCREENSHOT"); !screenshot.isEmpty()) {
+            QTest::qWait(250); // Let Material's enabled-state animation settle before capturing it.
+            QVERIFY(window->grabWindow().save(screenshot));
+        }
+        window->resize(480, 480);
+        QTRY_VERIFY(sheet->property("height").toReal() <= window->height() - 32);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        window->close();
+    }
+
+    void audioCppConnectionsRequireAnAceStepGenerationModel() {
+        FakeServer server;
+        RemoteServer remote;
+        QVERIFY(!remote.configureAudioCpp(server.origin(), {}, {}));
+        QVERIFY(remote.configureAudioCpp(server.origin() + "/v1", {}, "ace-xl"));
+        QCOMPARE(remote.api(), QString("audiocpp"));
+        QVERIFY(remote.vocals());
+        RemoteServer restored;
+        QCOMPARE(restored.modelId(), QString("ace-xl"));
+        QCOMPARE(restored.api(), QString("audiocpp"));
+        server.audioCppModels = {QJsonObject{{"id", "ace-xl"}, {"family", "qwen3"}, {"task", "chat"}, {"mode", "offline"}}};
+        remote.test();
+        QTRY_VERIFY(!remote.testing());
+        QVERIFY(remote.message().contains("didn't list"));
+        server.audioCppModels = {QJsonObject{{"id", "ace-xl"}, {"family", "ace_step"}, {"task", "gen"}, {"mode", "offline"}, {"loaded", false}}};
+        remote.test();
+        QTRY_VERIFY(!remote.testing());
+        QVERIFY2(remote.message().startsWith("Connected."), qPrintable(remote.message()));
+    }
+
+    void audioCppMusicIsEncodedTaggedAndSavedLocally() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.audioCppWav = tone("wav");
+        server.prefix = "/music";
+        QVERIFY(write(dir.path() + "/key", "audio-key"));
+        Models models(dir.path(), dir.path() + "/unused", "/nonexistent-engine");
+        QVERIFY(models.remote()->configureAudioCpp(server.origin() + server.prefix, dir.path() + "/key", "ace-xl"));
+        Flow flow(&models, dir.path() + "/music");
+        flow.play("jazz");
+        QTRY_VERIFY(!flow.track().isEmpty());
+        QVERIFY(flow.track().toLocalFile().endsWith("-instrumental.mp3"));
+        QCOMPARE(Flow::titleOf(flow.track().toLocalFile()), flow.title());
+        QVERIFY(!flow.wave().isEmpty());
+        QVERIFY(server.requests.contains("POST /music/v1/tasks/run"));
+        const QJsonObject sent = server.bodies.first();
+        QCOMPARE(sent.value("model").toString(), QString("ace-xl"));
+        const QJsonObject request = sent.value("request").toObject();
+        QCOMPARE(request.value("lyrics").toString(), QString("[Instrumental]"));
+        QCOMPARE(request.value("task_route").toString(), QString("text2music"));
+        QCOMPARE(request.value("duration_seconds").toInt(), Flow::trackSeconds);
+        QVERIFY(!request.value("text").toString().isEmpty());
+        QVERIFY(server.headers.first().contains("Authorization: Bearer audio-key"));
+        for (const QString &path : server.requests)
+            QVERIFY(!path.contains("/job") && !path.endsWith("/lm"));
+        flow.stop();
+    }
+
+    void audioCppRejectsInvalidAudioAndBoundsSynchronousRequests() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.audioCppWav = "not a WAV";
+        Models models(dir.path(), dir.path() + "/key", "/nonexistent-engine");
+        QVERIFY(models.remote()->configureAudioCpp(server.origin(), {}, "ace-xl"));
+        Flow flow(&models, dir.path() + "/music");
+        flow.retryDelayMs = 1;
+        flow.play("jazz");
+        QTRY_VERIFY(flow.error().contains("no valid WAV"));
+        QVERIFY(flow.track().isEmpty());
+        flow.stop();
+
+        server.submitDelayMs = 1000;
+        flow.jobTimeoutMs = 20;
+        flow.play("jazz");
+        QTRY_VERIFY(flow.error().contains("took too long"));
+        QVERIFY(flow.track().isEmpty());
+        flow.stop();
+    }
+
+    void changingAwayFromAudioCppDropsItsPendingResponse() {
+        QTemporaryDir dir;
+        FakeServer first, second;
+        first.audioCppWav = tone("wav");
+        first.submitDelayMs = 1000;
+        second.held = true;
+        Models models(dir.path(), dir.path() + "/key", "/nonexistent-engine");
+        QVERIFY(models.remote()->configureAudioCpp(first.origin(), {}, "ace-xl"));
+        Flow flow(&models, dir.path() + "/music");
+        flow.play("jazz");
+        QTRY_COMPARE(first.count("POST /v1/tasks/run"), 1);
+        QVERIFY(models.remote()->configure(second.origin(), {}, true));
+        QTRY_COMPARE(second.count("POST /lm"), 1);
+        QVERIFY(flow.track().isEmpty());
+        QVERIFY(flow.error().isEmpty());
+        flow.stop();
+        QTRY_COMPARE(second.count("POST /job?id=1&cancel=1"), 1);
     }
 
     void aModelThatStopsMidFlowIsStartedAgain() {
@@ -1720,6 +2032,7 @@ private slots:
     }
 
 private:
+    QTemporaryDir m_settings;
     QByteArray m_tone;
 };
 

@@ -11,6 +11,8 @@
 #include <QVariantList>
 #include <tuple>
 
+#include "remoteserver.h"
+
 // Memory as the engine weighs it, in GiB: free is what's available plus what
 // a GPU driver holds pooled, -1 when unknown; held is what each running model
 // holds now, where the engine has measured it.
@@ -29,6 +31,7 @@ struct ModelMemory {
 // up the model through omarchy-models.
 class Models : public QObject {
     Q_OBJECT
+    Q_PROPERTY(RemoteServer *remote READ remote CONSTANT)
     // noEngine, none, installable, installing, installed, blocked, starting, ready
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString id READ id NOTIFY changed)
@@ -148,6 +151,7 @@ public:
     }
 
     QString state() const { return m_found.state; }
+    RemoteServer *remote() { return &m_remote; }
     QString id() const { return m_found.id; }
     QString name() const { return m_found.name; }
     QString vendor() const { return m_found.vendor; }
@@ -223,6 +227,7 @@ private:
     void hold();
 
     QString m_directory;
+    RemoteServer m_remote;
     QString m_keyPath;
     QString m_command;
     QString m_meminfo;
