@@ -24,20 +24,21 @@ ApplicationWindow {
     readonly property color muted: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.68)
     readonly property color line: theme.colors.selection
 
-    // The genres by what they're called. Flow knows what each sounds like.
+    // The names the shipped genres.json carries, so the catalogs keep
+    // translating them. A custom name has no entry and shows as written.
     readonly property var genreNames: ({
-        "lofi": qsTr("Lo-fi"),
-        "ambient": qsTr("Ambient"),
-        "synthwave": qsTr("Synthwave"),
-        "deephouse": qsTr("Deep House"),
-        "techno": qsTr("Techno"),
-        "dnb": qsTr("Drum & Bass"),
-        "jazz": qsTr("Jazz"),
-        "classical": qsTr("Classical"),
-        "downtempo": qsTr("Downtempo"),
-        "postrock": qsTr("Post-Rock"),
-        "acoustic": qsTr("Acoustic"),
-        "cinematic": qsTr("Cinematic")
+        "Lo-fi": qsTr("Lo-fi"),
+        "Ambient": qsTr("Ambient"),
+        "Synthwave": qsTr("Synthwave"),
+        "Deep House": qsTr("Deep House"),
+        "Techno": qsTr("Techno"),
+        "Drum & Bass": qsTr("Drum & Bass"),
+        "Jazz": qsTr("Jazz"),
+        "Classical": qsTr("Classical"),
+        "Downtempo": qsTr("Downtempo"),
+        "Post-Rock": qsTr("Post-Rock"),
+        "Acoustic": qsTr("Acoustic"),
+        "Cinematic": qsTr("Cinematic")
     })
 
     // A music model is there to play with: running, starting, or set up and
@@ -65,12 +66,17 @@ ApplicationWindow {
     readonly property bool choosing: picking || flow.genre === ""
     // The genre the keyboard is on.
     property int chosen: Math.max(0, flow.genres.indexOf(flow.lastGenre))
+    onChosenChanged: Qt.callLater(win.revealChosen)
+    onWidthChanged: Qt.callLater(win.revealChosen)
+    onHeightChanged: Qt.callLater(win.revealChosen)
     property bool paused: false
     readonly property TunePlayer player: playerLoader.item as TunePlayer
     // No tune to play yet: the first one, or the next after a skip, is on its way.
     readonly property bool waiting: flow.genre !== "" && flow.track.toString() === "" && flow.error === ""
 
     function pick(index) {
+        if (index < 0 || index >= flow.genres.length)
+            return
         chosen = index
         paused = false
         picking = false
@@ -78,7 +84,30 @@ ApplicationWindow {
         flow.play(flow.genres[index])
     }
     function move(by) {
-        chosen = (chosen + by + flow.genres.length) % flow.genres.length
+        const count = flow.genres.length
+        if (count === 0)
+            return
+        chosen = ((chosen + by) % count + count) % count
+    }
+    // Keep the selected tile in the visible part of a long genre list.
+    function revealChosen() {
+        if (!genreScroll || !genreScroll.contentItem || !tiles)
+            return
+        const view = genreScroll.contentItem
+        if (view.height <= 0 || chosen < 0 || chosen >= tiles.children.length)
+            return
+        const tile = tiles.children[chosen]
+        const top = tile.y
+        const bottom = top + tile.height
+        if (top < view.contentY)
+            view.contentY = top
+        else if (bottom > view.contentY + view.height)
+            view.contentY = bottom - view.height
+    }
+    // A genre's name as the catalogs translate it, or as the file writes it.
+    function genreLabel(id) {
+        const name = win.flow.genreName(id)
+        return Object.prototype.hasOwnProperty.call(win.genreNames, name) ? win.genreNames[name] : name
     }
     // Written as the language writes numbers, which is why it's handed over.
     function gigabytes(bytes, language) {
@@ -476,6 +505,8 @@ ApplicationWindow {
             visible: win.usable && win.choosing
             anchors.centerIn: parent
             spacing: 10
+            onVisibleChanged: if (visible) Qt.callLater(win.revealChosen)
+            Component.onCompleted: Qt.callLater(win.revealChosen)
 
             Label {
                 Layout.alignment: Qt.AlignHCenter
@@ -490,53 +521,65 @@ ApplicationWindow {
                 color: win.muted
                 text: qsTr("Pick a genre, and the music never stops.")
             }
-            GridLayout {
-                id: tiles
+            ScrollView {
+                id: genreScroll
+                objectName: "genre-scroll"
                 Layout.alignment: Qt.AlignHCenter
-                columns: win.width < 900 ? 3 : 4
-                columnSpacing: 12
-                rowSpacing: 12
+                Layout.preferredWidth: Math.min(tiles.implicitWidth, win.width - 48)
+                Layout.preferredHeight: Math.min(tiles.implicitHeight, Math.max(180, win.height - 300))
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                Repeater {
-                    model: win.flow.genres
-                    delegate: Rectangle {
-                        id: tile
-                        required property int index
-                        required property string modelData
-                        readonly property bool current: win.chosen === index
-                        readonly property bool flowing: win.flow.genre === modelData
-                        objectName: "genre-" + modelData
-                        Layout.preferredWidth: 196
-                        Layout.preferredHeight: 84
-                        radius: theme.radius
-                        // Dark enough to read on, clear enough for the aurora to show through.
-                        color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, current ? 0.9 : 0.66)
-                        border.width: current ? 2 : 1
-                        border.color: current ? theme.accent : win.line
+                GridLayout {
+                    id: tiles
+                    width: genreScroll.width
+                    columns: win.width < 900 ? 3 : 4
+                    columnSpacing: 12
+                    rowSpacing: 12
 
-                        Label {
-                            anchors.centerIn: parent
-                            width: parent.width - 24
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            font.pixelSize: 18
-                            font.weight: tile.current ? Font.DemiBold : Font.Normal
-                            color: tile.current || tile.flowing ? theme.accent : theme.foreground
-                            text: win.genreNames[tile.modelData] || tile.modelData
+                    Repeater {
+                        model: win.flow.genres
+                        delegate: Rectangle {
+                            id: tile
+                            required property int index
+                            required property string modelData
+                            readonly property bool current: win.chosen === index
+                            readonly property bool flowing: win.flow.genre === modelData
+                            objectName: "genre-" + modelData
+                            Layout.preferredWidth: 196
+                            Layout.preferredHeight: 84
+                            radius: theme.radius
+                            // Dark enough to read on, clear enough for the aurora to show through.
+                            color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, current ? 0.9 : 0.66)
+                            border.width: current ? 2 : 1
+                            border.color: current ? theme.accent : win.line
+
+                            Label {
+                                objectName: "genre-name"
+                                anchors.centerIn: parent
+                                width: parent.width - 24
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                font.pixelSize: 18
+                                font.weight: tile.current ? Font.DemiBold : Font.Normal
+                                color: tile.current || tile.flowing ? theme.accent : theme.foreground
+                                text: win.genreLabel(tile.modelData)
+                            }
+                            // The genre that's playing, while another is picked.
+                            Rectangle {
+                                visible: tile.flowing
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 14
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: theme.accent
+                            }
+                            HoverHandler { onHoveredChanged: if (hovered) win.chosen = tile.index }
+                            TapHandler { onTapped: win.pick(tile.index) }
                         }
-                        // The genre that's playing, while another is picked.
-                        Rectangle {
-                            visible: tile.flowing
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 14
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: theme.accent
-                        }
-                        HoverHandler { onHoveredChanged: if (hovered) win.chosen = tile.index }
-                        TapHandler { onTapped: win.pick(tile.index) }
                     }
                 }
             }
@@ -558,7 +601,7 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 font.pixelSize: 44
                 font.weight: Font.Bold
-                text: win.genreNames[win.flow.genre] || ""
+                text: win.genreLabel(win.flow.genre)
             }
             // Sung, or only played: what the tunes made from here on are.
             Item {
@@ -1105,6 +1148,33 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+    }
+
+    // A genres file that can't be loaded is said over the window, since the
+    // picker has no tiles to explain it.
+    Rectangle {
+        visible: backend.genresError !== ""
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 16
+        width: Math.min(parent.width - 64, 760)
+        height: genresErrorLabel.implicitHeight + 20
+        radius: theme.radius
+        color: theme.background
+        border.width: 1
+        border.color: theme.colors.red
+        z: 100
+
+        Label {
+            id: genresErrorLabel
+            width: parent.width - 20
+            anchors.centerIn: parent
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            font.pixelSize: 13
+            color: theme.colors.red
+            text: backend.genresError
         }
     }
 }

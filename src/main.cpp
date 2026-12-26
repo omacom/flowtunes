@@ -9,6 +9,7 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QUrl>
+#include <QDebug>
 
 #include "backend.h"
 #include "genres.h"
@@ -34,12 +35,19 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
+
+    // The user's genre list, seeded from share/genres.json on first run. A
+    // broken file is shown in the window rather than replaced.
+    QString genresError;
+    if (!Genres::load(&genresError))
+        qWarning().noquote() << genresError;
+
     Backend backend;
+    backend.setGenresError(genresError);
     // `flowtunes jazz` plays jazz from the start, by a genre's id or its name.
     if (const QString wanted = app.arguments().value(1); !wanted.isEmpty())
-        for (const Genre &genre : Genres::all())
-            if (genre.id.compare(wanted, Qt::CaseInsensitive) == 0 || genre.name.compare(wanted, Qt::CaseInsensitive) == 0)
-                backend.setInitialGenre(genre.id);
+        if (const QString id = Genres::resolve(wanted); !id.isEmpty())
+            backend.setInitialGenre(id);
 
     // Quitting stops the music models nothing else uses. A window drawn
     // offscreen leaves the user's models alone.

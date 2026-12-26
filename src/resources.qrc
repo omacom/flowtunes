@@ -9,6 +9,7 @@
         <file alias="icons/pause.svg">icons/pause.svg</file>
         <file alias="icons/next.svg">icons/next.svg</file>
         <file alias="flowtunes.svg">../share/flowtunes.svg</file>
+        <file alias="genres.json">../share/genres.json</file>
         <file alias="i18n/ar.json">i18n/ar.json</file>
         <file alias="i18n/bg.json">i18n/bg.json</file>
         <file alias="i18n/bn.json">i18n/bn.json</file>

@@ -24,6 +24,40 @@ Every tune has a name: a sung one is named for its hook, the line it sings most,
 
 The media keys play, pause and skip too, as does anything else that speaks MPRIS, like `playerctl`, and the bar shows the tune that's playing. Previous starts the tune over.
 
+## Genres
+
+Flowtunes' genres are its user's, not the app's. The shipped set lives in
+`share/genres.json`; on first run Flowtunes writes that file to
+`~/.config/flowtunes/genres.json`, and reads it on every launch. Edit it to add,
+remove or change genres — there are no built-ins to keep in sync. Delete it and
+the shipped set comes back.
+
+Each entry needs an `id` (lowercase letters, digits and hyphens), a `name` (the
+folder under `~/Music`, so no slashes), a `sound` description, and at least two
+`turns` — the details a tune can be asked for, so one differs from the next.
+`song`, `moods` and `things` are optional: `song` describes the sung version,
+and `moods`/`things` make instruments' names such as "Dusty Notebook".
+
+```json
+{
+  "version": 1,
+  "genres": [
+    {
+      "id": "vaporwave",
+      "name": "Vaporwave",
+      "sound": "vaporwave, slowed 80s pop, washed-out synths, deep reverb, nostalgic",
+      "song": "vaporwave song, dreamy pitched-down vocals, slow groove",
+      "turns": ["tape-saturated chords", "mall ambience", "slowed saxophone"],
+      "moods": ["Faded", "Neon", "Distant"],
+      "things": ["Plaza", "Cassette", "Sunset"]
+    }
+  ]
+}
+```
+
+The `id` is what `flowtunes <genre>` matches, as does the `name`. A broken file
+is reported over the window and left untouched, so it can be fixed.
+
 ## Command line
 
 ```sh
