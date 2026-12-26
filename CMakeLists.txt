@@ -10,6 +10,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test ShaderTools)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -18,7 +20,8 @@ list(REMOVE_ITEM flowtunes_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(flowtunes_core STATIC ${flowtunes_sources})
 target_include_directories(flowtunes_core PUBLIC src)
 target_link_libraries(flowtunes_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
+  PkgConfig::FONTCONFIG)
 target_compile_options(flowtunes_core PUBLIC -Wall -Wextra)
 
 add_executable(flowtunes src/main.cpp src/resources.qrc)
