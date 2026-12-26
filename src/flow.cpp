@@ -409,7 +409,8 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
         // the MP3 is the first part's body.
         const QByteArray boundary = "\r\n" + rendered.left(rendered.indexOf("\r\n"));
         const qsizetype start = rendered.indexOf("\r\n\r\n") + 4;
-        const QByteArray sound = start < 4 ? QByteArray() : rendered.mid(start, rendered.indexOf(boundary, start) - start);
+        const qsizetype end = start < 4 ? -1 : rendered.indexOf(boundary, start);
+        const QByteArray sound = end < start ? QByteArray() : rendered.mid(start, end - start);
         if (sound.isEmpty()) {
             fail(tr("The tune couldn't be made"));
             return;

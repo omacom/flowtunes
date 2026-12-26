@@ -188,6 +188,7 @@ struct FakeServer : QObject {
     QByteArray sound;
     bool held = false;
     bool broken = false;
+    bool truncated = false;
     // How many songs asked for with lyrics it writes without any first.
     int shy = 0;
     QHash<QString, bool> worded;
@@ -244,6 +245,8 @@ struct FakeServer : QObject {
                                                         {"bpm", 88}, {"keyscale", "C minor"}, {"audio_codes", "1,2,3"}}}).toJson();
         if (kinds.value(id) == "/lm")
             return R"([{"caption":"written out","lyrics":"[Instrumental]","bpm":88,"keyscale":"C minor","audio_codes":"1,2,3"}])";
+        if (truncated)
+            return "--ace-batch-boundary\r\nContent-Type: audio/mpeg\r\n\r\n" + sound;
         return "--ace-batch-boundary\r\nContent-Type: audio/mpeg\r\n\r\n" + sound + "\r\n--ace-batch-boundary--\r\n";
     }
 
@@ -715,6 +718,21 @@ private slots:
         flow.retry();
         QVERIFY(flow.error().isEmpty());
         QVERIFY(!flow.track().isEmpty());
+    }
+
+    void rejectsTruncatedMultipartRender() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.sound = m_tone;
+        server.truncated = true;
+        engineWith(dir.path(), "active", server.origin());
+        Models models(dir.path(), dir.path() + "/key", fakeEngine(dir.path()));
+        Flow flow(&models, dir.path() + "/music");
+        flow.retryDelayMs = 50;
+        flow.play("lofi");
+        QTRY_COMPARE_WITH_TIMEOUT(flow.error(), QString("The tune couldn't be made"), 10000);
+        QVERIFY(flow.track().isEmpty());
+        QVERIFY(QDir(dir.path() + "/music/Lo-fi").entryList({"*.mp3"}).isEmpty());
     }
 
     void troubleBehindTheMusicWaitsUntilItRunsOut() {
