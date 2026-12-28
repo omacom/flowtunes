@@ -475,6 +475,8 @@ ApplicationWindow {
             objectName: "picker"
             visible: win.usable && win.choosing
             anchors.centerIn: parent
+            // Keep the bottom row above the model button when the heading wraps.
+            height: tiles.narrow ? Math.min(implicitHeight, win.height - 72) : implicitHeight
             spacing: 10
 
             Label {
@@ -517,8 +519,9 @@ ApplicationWindow {
                         readonly property bool current: win.chosen === index
                         readonly property bool flowing: win.flow.genre === modelData
                         objectName: "genre-" + modelData
-                        Layout.preferredWidth: tiles.narrow ? Math.min(196, (tiles.room - tiles.columnSpacing) / 2) : 196
+                        Layout.preferredWidth: Math.min(196, (tiles.room - tiles.columnSpacing) / 2)
                         Layout.preferredHeight: tiles.narrow ? 60 : 84
+                        Layout.fillHeight: true
                         radius: theme.radius
                         // Dark enough to read on, clear enough for the aurora to show through.
                         color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, current ? 0.9 : 0.66)
@@ -540,7 +543,7 @@ ApplicationWindow {
                             visible: tile.flowing
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 14
+                            anchors.bottomMargin: tiles.narrow ? 5 : 14
                             width: 6
                             height: 6
                             radius: 3
