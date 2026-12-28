@@ -1234,6 +1234,20 @@ private slots:
             QVERIFY2(!names.value(id).toString().isEmpty(), qPrintable(id));
         }
 
+        // Tiled into a phone's width, every tile and the question still fit.
+        const QSize wide = window->size();
+        window->setMinimumSize({320, 400});
+        window->resize(336, 670);
+        for (const QString &id : backend.flow()->genres()) {
+            auto *tile = item(picker, "genre-" + id);
+            QTRY_VERIFY2(tile->mapToScene({0, 0}).x() >= 0 && tile->mapToScene({tile->width(), 0}).x() <= 336, qPrintable(id));
+            QVERIFY2(tile->mapToScene({0, 0}).y() >= 0 && tile->mapToScene({0, tile->height()}).y() <= 670, qPrintable(id));
+        }
+        auto *question = item(picker, "question");
+        QVERIFY(question->width() <= 336);
+        window->resize(wide);
+        QTRY_COMPARE(item(picker, "genre-" + backend.flow()->genres().first())->width(), 196.0);
+
         // The arrows move between them, and Enter plays the one they're on.
         QCOMPARE(window->property("chosen").toInt(), 0);
         QTest::keyClick(window, Qt::Key_Right);

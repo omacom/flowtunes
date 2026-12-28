@@ -478,14 +478,21 @@ ApplicationWindow {
             spacing: 10
 
             Label {
+                objectName: "question"
                 Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Math.min(implicitWidth, tiles.room)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 font.pixelSize: 30
                 font.weight: Font.DemiBold
                 text: qsTr("What do you want to flow to?")
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Math.min(implicitWidth, tiles.room)
                 Layout.bottomMargin: 22
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 font.pixelSize: 15
                 color: win.muted
                 text: qsTr("Pick a genre, and the music never stops.")
@@ -493,7 +500,11 @@ ApplicationWindow {
             GridLayout {
                 id: tiles
                 Layout.alignment: Qt.AlignHCenter
-                columns: win.width < 900 ? 3 : 4
+                readonly property real room: win.width - 48
+                // Three full tiles need 612: a tiled window can be narrower
+                // than the minimum, and gets two that share its width.
+                readonly property bool narrow: room < 612
+                columns: narrow ? 2 : win.width < 900 ? 3 : 4
                 columnSpacing: 12
                 rowSpacing: 12
 
@@ -506,8 +517,8 @@ ApplicationWindow {
                         readonly property bool current: win.chosen === index
                         readonly property bool flowing: win.flow.genre === modelData
                         objectName: "genre-" + modelData
-                        Layout.preferredWidth: 196
-                        Layout.preferredHeight: 84
+                        Layout.preferredWidth: tiles.narrow ? Math.min(196, (tiles.room - tiles.columnSpacing) / 2) : 196
+                        Layout.preferredHeight: tiles.narrow ? 60 : 84
                         radius: theme.radius
                         // Dark enough to read on, clear enough for the aurora to show through.
                         color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, current ? 0.9 : 0.66)
