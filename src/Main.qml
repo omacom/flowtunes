@@ -475,17 +475,26 @@ ApplicationWindow {
             objectName: "picker"
             visible: win.usable && win.choosing
             anchors.centerIn: parent
+            // Keep the bottom row above the model button when the heading wraps.
+            height: tiles.narrow ? Math.min(implicitHeight, win.height - 72) : implicitHeight
             spacing: 10
 
             Label {
+                objectName: "question"
                 Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Math.min(implicitWidth, tiles.room)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 font.pixelSize: 30
                 font.weight: Font.DemiBold
                 text: qsTr("What do you want to flow to?")
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Math.min(implicitWidth, tiles.room)
                 Layout.bottomMargin: 22
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 font.pixelSize: 15
                 color: win.muted
                 text: qsTr("Pick a genre, and the music never stops.")
@@ -493,7 +502,11 @@ ApplicationWindow {
             GridLayout {
                 id: tiles
                 Layout.alignment: Qt.AlignHCenter
-                columns: win.width < 900 ? 3 : 4
+                readonly property real room: win.width - 48
+                // Three full tiles need 612: a tiled window can be narrower
+                // than the minimum, and gets two that share its width.
+                readonly property bool narrow: room < 612
+                columns: narrow ? 2 : win.width < 900 ? 3 : 4
                 columnSpacing: 12
                 rowSpacing: 12
 
@@ -506,8 +519,9 @@ ApplicationWindow {
                         readonly property bool current: win.chosen === index
                         readonly property bool flowing: win.flow.genre === modelData
                         objectName: "genre-" + modelData
-                        Layout.preferredWidth: 196
-                        Layout.preferredHeight: 84
+                        Layout.preferredWidth: Math.min(196, (tiles.room - tiles.columnSpacing) / 2)
+                        Layout.preferredHeight: tiles.narrow ? 60 : 84
+                        Layout.fillHeight: true
                         radius: theme.radius
                         // Dark enough to read on, clear enough for the aurora to show through.
                         color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, current ? 0.9 : 0.66)
@@ -529,7 +543,7 @@ ApplicationWindow {
                             visible: tile.flowing
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 14
+                            anchors.bottomMargin: tiles.narrow ? 5 : 14
                             width: 6
                             height: 6
                             radius: 3
