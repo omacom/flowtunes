@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QNetworkReply>
 #include <QProcess>
 #include <QRandomGenerator>
@@ -175,6 +176,18 @@ int Flow::sungLines(const QString &lyrics) {
     return sung;
 }
 
+QString Flow::wordsOf(const QString &lyrics) {
+    QStringList words;
+    for (const QString &line : lyrics.split('\n')) {
+        const QString sung = line.trimmed();
+        if (!sung.isEmpty() && !sung.startsWith('['))
+            words << sung;
+        else if (!words.isEmpty() && !words.last().isEmpty())
+            words << QString();
+    }
+    return words.join('\n').trimmed();
+}
+
 QString Flow::hookOf(const QString &lyrics) {
     static const QRegularExpression loose("^[\\s\"'“”‘’(]+|[\\s\"'“”‘’),.;:!?…–—-]+$");
     QStringList sung;
@@ -216,16 +229,46 @@ QByteArray syncsafe(quint32 size) {
     return bytes;
 }
 
+// An ID3v2.4 frame.
+QByteArray frame(const char *id, const QByteArray &body) { return id + syncsafe(body.size()) + QByteArray(2, 0) + body; }
+
+// One with a text in it, as UTF-8, and nothing at all for an empty one.
+QByteArray textFrame(const char *id, const QString &text) {
+    return text.isEmpty() ? QByteArray() : frame(id, '\x03' + text.toUtf8());
+}
+
+// A key as ID3 has it in three characters at most: "F# minor" is "F#m", and
+// one it has no way to write is empty.
+QString shortKey(const QString &key) {
+    static const QRegularExpression said("^([A-G])([#b\u266f\u266d]?) (major|minor)$", QRegularExpression::CaseInsensitiveOption);
+    const auto parts = said.match(key.trimmed());
+    if (!parts.hasMatch())
+        return {};
+    QString half = parts.captured(2).toLower();
+    half.replace(QChar(0x266f), '#').replace(QChar(0x266d), 'b');
+    return parts.captured(1).toUpper() + half + (parts.captured(3).compare("minor", Qt::CaseInsensitive) == 0 ? "m" : "");
+}
+
+// A language as ID3 has it, in three letters: "en" is "eng", and "XXX" is
+// one that isn't known.
+QByteArray languageCode(const QString &language) {
+    const QString code = QLocale::languageToCode(QLocale::codeToLanguage(language.section('-', 0, 0)), QLocale::ISO639Part2T);
+    return code.size() == 3 ? code.toLatin1() : QByteArray("XXX");
+}
+
 } // namespace
 
-QByteArray Flow::titled(const QByteArray &mp3, const QString &title) {
+QByteArray Flow::tagged(const QByteArray &mp3, const Tag &tag) {
     qsizetype sound = 0;
     if (mp3.startsWith("ID3") && mp3.size() >= 10)
         sound = 10 + syncsafe(mp3.constData() + 6) + (mp3[5] & 0x10 ? 10 : 0);
-    // ID3v2.4, with the name as UTF-8.
-    const QByteArray text = '\x03' + title.toUtf8();
-    const QByteArray frame = "TIT2" + syncsafe(text.size()) + QByteArray(2, 0) + text;
-    return "ID3" + QByteArray("\x04\x00\x00", 3) + syncsafe(frame.size()) + frame + mp3.mid(sound);
+    // ID3v2.4. The name is first, where titleOf finds it soonest.
+    QByteArray frames = textFrame("TIT2", tag.title) + textFrame("TPE1", tag.artist) + textFrame("TALB", tag.album)
+                        + textFrame("TCON", tag.genre) + textFrame("TBPM", tag.bpm > 0 ? QString::number(tag.bpm) : QString())
+                        + textFrame("TKEY", shortKey(tag.key));
+    if (!tag.words.isEmpty())
+        frames += frame("USLT", '\x03' + languageCode(tag.language) + '\0' + tag.words.toUtf8());
+    return "ID3" + QByteArray("\x04\x00\x00", 3) + syncsafe(frames.size()) + frames + mp3.mid(sound);
 }
 
 QString Flow::titleOf(const QString &path) {
@@ -404,7 +447,8 @@ void Flow::compose() {
 }
 
 void Flow::render(Track track, const QJsonObject &body, bool sung) {
-    submit("/synth", body, [this, track, sung](const QByteArray &rendered) mutable {
+    const QString words = sung ? wordsOf(body.value("lyrics").toString()) : QString();
+    submit("/synth", body, [this, track, sung, words](const QByteArray &rendered) mutable {
         // Parts between lines of a boundary, which the first line is:
         // the MP3 is the first part's body.
         const QByteArray boundary = "\r\n" + rendered.left(rendered.indexOf("\r\n"));
@@ -414,7 +458,9 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
             fail(tr("The tune couldn't be made"));
             return;
         }
-        const QByteArray named = titled(sound, track.title);
+        // The genre is the album, so a music player keeps its tunes together.
+        const QString genre = Genres::name(m_genre);
+        const QByteArray named = tagged(sound, {track.title, "Flowtunes", genre, genre, track.bpm, track.key, words, m_language});
         // Among the genre's tunes, under a name none of them has, and
         // whole or not at all.
         const QString tunes = folder(m_genre);

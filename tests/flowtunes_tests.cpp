@@ -583,6 +583,13 @@ private slots:
         // Named in two words of its genre, kept in the file.
         QCOMPARE(flow.title().split(' ').size(), 2);
         QCOMPARE(Flow::titleOf(flow.track().toLocalFile()), flow.title());
+        // Its genre is its album, for a music player to keep them together.
+        const QJsonObject tags = probed(flow.track().toLocalFile());
+        QCOMPARE(tags.value("artist").toString(), QString("Flowtunes"));
+        QCOMPARE(tags.value("album").toString(), QString("Jazz"));
+        QCOMPARE(tags.value("genre").toString(), QString("Jazz"));
+        QCOMPARE(tags.value("TBPM").toString(), QString("88"));
+        QCOMPARE(tags.value("TKEY").toString(), QString("Cm"));
         QTRY_VERIFY_WITH_TIMEOUT(server.count("POST /synth") == 3 && !flow.composing(), 10000);
         // And no more than that until the music moves on.
         QTest::qWait(700);
@@ -837,7 +844,7 @@ private slots:
             QVERIFY(write(flow.folder("dnb") + "/" + name, m_tone));
         QVERIFY(write(flow.folder("jazz") + "/20260101-100000.mp3", m_tone));
         // One has a name of its own.
-        QVERIFY(write(flow.folder("dnb") + "/" + before[1], Flow::titled(m_tone, "Night Bus")));
+        QVERIFY(write(flow.folder("dnb") + "/" + before[1], Flow::tagged(m_tone, {"Night Bus"})));
 
         flow.play("dnb");
         QStringList played;
@@ -910,6 +917,7 @@ private slots:
             // Named for its first line, as none comes back.
             QCOMPARE(flow.title(), QString("La la la"));
             QCOMPARE(Flow::titleOf(flow.track().toLocalFile()), QString("La la la"));
+            QCOMPARE(probed(flow.track().toLocalFile()).value("lyrics-dan").toString(), QString("La la la\nOh la la\n\nLa"));
             QVERIFY(flow.error().isEmpty());
         }
         // And it's remembered.
@@ -979,15 +987,15 @@ private slots:
         QTemporaryDir dir;
         const QString path = dir.path() + "/tune.mp3";
         // Written as ID3v2.4 ahead of the sound, any name at all.
-        QVERIFY(write(path, Flow::titled(m_tone, "Smoky Corner")));
+        QVERIFY(write(path, Flow::tagged(m_tone, {"Smoky Corner"})));
         QCOMPARE(Flow::titleOf(path), QString("Smoky Corner"));
-        QVERIFY(write(path, Flow::titled(m_tone, "夜のバス")));
+        QVERIFY(write(path, Flow::tagged(m_tone, {"夜のバス"})));
         QCOMPARE(Flow::titleOf(path), QString("夜のバス"));
         // A tag already there gives way, so there's one, and the sound is as it was.
-        const QByteArray tagged = Flow::titled(Flow::titled(m_tone, "First"), "Second");
+        const QByteArray tagged = Flow::tagged(Flow::tagged(m_tone, {"First"}), {"Second"});
         QVERIFY(write(path, tagged));
         QCOMPARE(Flow::titleOf(path), QString("Second"));
-        QCOMPARE(tagged.count("ID3"), Flow::titled(m_tone, "Second").count("ID3"));
+        QCOMPARE(tagged.count("ID3"), Flow::tagged(m_tone, {"Second"}).count("ID3"));
         QVERIFY(tagged.endsWith(m_tone.mid(m_tone.startsWith("ID3") ? 10 + ((m_tone[6] & 0x7f) << 21 | (m_tone[7] & 0x7f) << 14
                                                                                 | (m_tone[8] & 0x7f) << 7 | (m_tone[9] & 0x7f)) : 0)));
         // Other players write ID3v2.3, in UTF-16; a file without a tag has no name.
@@ -1005,6 +1013,47 @@ private slots:
         QVERIFY(write(path, "no tag here"));
         QCOMPARE(Flow::titleOf(path), QString());
         QCOMPARE(Flow::titleOf(dir.path() + "/gone.mp3"), QString());
+    }
+
+    // What ffprobe reads in a file's tag, as any music player would.
+    static QJsonObject probed(const QString &path) {
+        QProcess ffprobe;
+        ffprobe.start("ffprobe", {"-loglevel", "error", "-show_entries", "format_tags", "-of", "json", path});
+        ffprobe.waitForFinished();
+        return QJsonDocument::fromJson(ffprobe.readAllStandardOutput()).object().value("format").toObject().value("tags").toObject();
+    }
+
+    void aTunesTagSaysWhatAMusicPlayerSortsBy() {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/tune.mp3";
+        QVERIFY(write(path, Flow::tagged(m_tone, {"Neon Boulevard", "Flowtunes", "Drum & Bass", "Drum & Bass", 174, "F# minor",
+                                                  "Kjør på\nHold on", "no"})));
+        QCOMPARE(Flow::titleOf(path), QString("Neon Boulevard"));
+        QJsonObject tags = probed(path);
+        QCOMPARE(tags.value("title").toString(), QString("Neon Boulevard"));
+        QCOMPARE(tags.value("artist").toString(), QString("Flowtunes"));
+        QCOMPARE(tags.value("album").toString(), QString("Drum & Bass"));
+        QCOMPARE(tags.value("genre").toString(), QString("Drum & Bass"));
+        QCOMPARE(tags.value("TBPM").toString(), QString("174"));
+        QCOMPARE(tags.value("TKEY").toString(), QString("F#m"));
+        QCOMPARE(tags.value("lyrics-nob").toString(), QString("Kjør på\nHold on"));
+
+        // Only what's known is said, and a key ID3 can't write is left out.
+        QVERIFY(write(path, Flow::tagged(m_tone, {"Pale Tide", "Flowtunes", "Ambient", "Ambient", 0, "H dur"})));
+        tags = probed(path);
+        QCOMPARE(tags.value("title").toString(), QString("Pale Tide"));
+        for (const QString &left : tags.keys())
+            QVERIFY2(!left.startsWith("lyrics") && left != "TBPM" && left != "TKEY", qPrintable(left));
+        const auto keyOf = [&](const QString &key) {
+            return write(path, Flow::tagged(m_tone, {"K", {}, {}, {}, 0, key})) ? probed(path).value("TKEY").toString() : "unwritten";
+        };
+        QCOMPARE(keyOf("C major"), QString("C"));
+        QCOMPARE(keyOf("Bb minor"), QString("Bbm"));
+        QCOMPARE(keyOf("E\u266d major"), QString("Eb"));
+
+        // The words are those sung, with a line between the song's parts.
+        QCOMPARE(Flow::wordsOf("[Verse]\nLa la la \nOh la la\n\n[Chorus]\nLa\n"), QString("La la la\nOh la la\n\nLa"));
+        QCOMPARE(Flow::wordsOf("[Instrumental]"), QString());
     }
 
     void themeFallsBack() {

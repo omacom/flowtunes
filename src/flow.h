@@ -110,8 +110,25 @@ public:
     // A sung tune's name: the line its lyrics sing most, the first of them
     // when none comes back, cut to a title's length.
     static QString hookOf(const QString &lyrics);
-    // An MP3 with its ID3 tag, if it had one, swapped for one naming it.
-    static QByteArray titled(const QByteArray &mp3, const QString &title);
+    // The words of a written-out song to sing, without its parts' names in
+    // brackets, with one empty line between its parts.
+    static QString wordsOf(const QString &lyrics);
+    // What the ID3 tag of an MP3 says of its tune. Music players sort their
+    // library by it. What's empty is left out.
+    struct Tag {
+        QString title = {};
+        QString artist = {};
+        QString album = {};
+        QString genre = {};
+        int bpm = 0;
+        // As the model says it, "F# minor".
+        QString key = {};
+        // The words sung, and the language they're in, "en".
+        QString words = {};
+        QString language = {};
+    };
+    // An MP3 with its ID3 tag, if it had one, swapped for this one.
+    static QByteArray tagged(const QByteArray &mp3, const Tag &tag);
     // The name in an MP3's ID3 tag, empty when it has none.
     static QString titleOf(const QString &path);
     static int bpmOf(const QString &fileName);
