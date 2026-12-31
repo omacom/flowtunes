@@ -73,6 +73,9 @@ public:
     // music model first when it's set up but stopped.
     Q_INVOKABLE void play(const QString &genre);
     Q_INVOKABLE void stop();
+    // Makes this many new tunes of a genre and plays none, saying so with
+    // `made` as each is saved. What's remembered for the window stays as it is.
+    void make(const QString &genre, int tunes, bool lyrics);
     // On to the next tune: the one playing has ended, or is skipped.
     Q_INVOKABLE void next();
     Q_INVOKABLE void retry();
@@ -119,6 +122,8 @@ public:
 
 signals:
     void changed();
+    // A tune asked for with make() is saved here.
+    void made(const QString &path);
 
 private:
     struct Track {
@@ -179,6 +184,8 @@ private:
     // The genre's tunes from before that this flow hasn't played yet.
     QStringList m_library;
     int m_number = 0;
+    // The tunes asked for with make() still to come: none while a flow plays.
+    int m_wanted = 0;
     // The model is making a tune.
     bool m_composing = false;
     // A tune is on its way into the queue: being made, or having its shape read.

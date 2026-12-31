@@ -1,3 +1,4 @@
+#include <csignal>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -188,6 +189,8 @@ struct FakeServer : QObject {
     QByteArray sound;
     bool held = false;
     bool broken = false;
+    // It hears a job being called off and doesn't answer.
+    bool mute = false;
     // How many songs asked for with lyrics it writes without any first.
     int shy = 0;
     QHash<QString, bool> worded;
@@ -215,6 +218,8 @@ struct FakeServer : QObject {
                     const QString method = request.value(0), path = request.value(1);
                     requests << method + " " + path;
                     bodies << QJsonDocument::fromJson(buffer->mid(end + 4, length)).object();
+                    if (mute && path.contains("cancel=1"))
+                        return;
                     const QByteArray body = answer(method, path);
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size())
                                   + "\r\nConnection: close\r\n\r\n" + body);
@@ -281,6 +286,44 @@ QString fakeEngine(const QString &folder) {
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return path;
 }
+
+// flowtunes-make as it's installed, in a home of its own with a music model in
+// `unit` at `origin`.
+struct Make {
+    QTemporaryDir home;
+    QProcess process;
+    const QString engine = home.path() + "/.local/state/omarchy/agent-local";
+    const QString tunes = home.path() + "/Music/Jazz";
+
+    Make(const QString &unit, const QString &origin) {
+        model(unit, origin);
+        QDir().mkpath(home.path() + "/.config/omarchy/agent-local");
+        write(home.path() + "/.config/omarchy/agent-local/key", "secret\n");
+        QDir().mkpath(home.path() + "/bin");
+        QFile::rename(fakeEngine(home.path() + "/bin"), home.path() + "/bin/omarchy-models");
+        QProcessEnvironment places = QProcessEnvironment::systemEnvironment();
+        places.insert("HOME", home.path());
+        places.insert("PATH", home.path() + "/bin:" + places.value("PATH"));
+        for (const char *place : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_MUSIC_DIR"})
+            places.remove(place);
+        process.setProcessEnvironment(places);
+    }
+    void model(const QString &unit, const QString &origin) { engineWith(engine, unit, origin); }
+    void start(const QStringList &arguments) { process.start(QCoreApplication::applicationDirPath() + "/flowtunes-make", arguments); }
+    // The code it ended with, or -1 when it's still going.
+    int ended() {
+        const bool over = QTest::qWaitFor([this] { return process.state() == QProcess::NotRunning; }, 15000);
+        return over && process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+    }
+    int run(const QStringList &arguments) { return start(arguments), ended(); }
+    QStringList said() { return QString::fromUtf8(process.readAllStandardOutput()).split('\n', Qt::SkipEmptyParts); }
+    QString why() { return QString::fromUtf8(process.readAllStandardError()).trimmed(); }
+    // What the engine was asked to do.
+    QString asked() const {
+        QFile file(home.path() + "/bin/asked");
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    }
+};
 
 } // namespace
 
@@ -607,6 +650,161 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(server.count("POST /synth"), 4, 10000);
         QCOMPARE(QSettings().value("genre").toString(), QString("jazz"));
         QCOMPARE(flow.lastGenre(), QString("jazz"));
+    }
+
+    void theCommandMakesNewTunesAndSaysWhereTheyAre() {
+        FakeServer server;
+        server.sound = m_tone;
+        Make make("active", server.origin());
+        QVERIFY(QDir().mkpath(make.tunes));
+        QVERIFY(write(make.tunes + "/20260101-100000-90bpm-instrumental.mp3", m_tone));
+        QCOMPARE(make.run({"Jazz", "--count", "2"}), 0);
+        const QStringList said = make.said();
+        // As many as asked for, all new, and no more made behind them.
+        QCOMPARE(said.size(), 2);
+        QCOMPARE(server.count("POST /synth"), 2);
+        for (const QString &path : said) {
+            QCOMPARE(QFileInfo(path).absolutePath(), make.tunes);
+            QVERIFY(QFileInfo(path).fileName().contains("-88bpm-C-minor-instrumental"));
+            QCOMPARE(Flow::titleOf(path).split(' ').size(), 2);
+        }
+        QVERIFY(said[0] != said[1]);
+        QCOMPARE(QDir(make.tunes).entryList(QDir::Files).size(), 3);
+        QCOMPARE(make.why(), QString());
+        // The model was running before, so it still is, and the app's settings are as they were.
+        QCOMPARE(make.asked(), QString());
+        QVERIFY(!QFile::exists(make.home.path() + "/.config/flowtunes"));
+
+        // Sung, in the language Omarchy speaks.
+        QVERIFY(write(make.home.path() + "/.config/omarchy/language", "da\n"));
+        QCOMPARE(make.run({"jazz", "--lyrics"}), 0);
+        QCOMPARE(server.bodies[server.requests.lastIndexOf("POST /lm")].value("vocal_language").toString(), QString("da"));
+        const QString sung = make.said().value(0);
+        QVERIFY(Flow::sungOf(QFileInfo(sung).fileName()));
+        QCOMPARE(Flow::titleOf(sung), QString("La la la"));
+        QVERIFY(!QFile::exists(make.home.path() + "/.config/flowtunes"));
+    }
+
+    void theCommandStopsAModelItStarted() {
+        FakeServer server;
+        server.sound = m_tone;
+        Make make("", server.origin());
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().startsWith("start ace-step"), 5000);
+        make.model("active", server.origin());
+        QCOMPARE(make.ended(), 0);
+        QCOMPARE(make.said().size(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().endsWith("stop --unless-used ace-step\n"), 5000);
+
+        // Another music model that runs is somebody else's: it's left alone,
+        // both after a tune and when there was no room to make one.
+        const auto two = [&](const char *unit) {
+            return write(make.engine + "/status.json", QJsonDocument(QJsonObject{{"models", QJsonObject{
+                {"ace-step", QJsonObject{{"kind", "music"}, {"name", "ACE-Step 1.5 Turbo"}, {"unit", unit}, {"endpoint", server.origin() + "/v1"}}},
+                {"other", QJsonObject{{"kind", "music"}, {"name", "Other"}, {"unit", "active"}, {"endpoint", server.origin() + "/v1"}}}}}}).toJson());
+        };
+        QVERIFY(QDir().mkpath(make.home.path() + "/.config/flowtunes"));
+        QVERIFY(write(make.home.path() + "/.config/flowtunes/flowtunes.conf", "[General]\nmodel=ace-step\n"));
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().startsWith("start ace-step"), 5000);
+        QVERIFY(two("active"));
+        QCOMPARE(make.ended(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(make.asked(), QString("start ace-step\nstop --unless-used ace-step\n"), 5000);
+        // The preferred model disappears during startup. Its replacement was already running.
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().startsWith("start ace-step"), 5000);
+        QVERIFY(write(make.engine + "/status.json", QJsonDocument(QJsonObject{{"models", QJsonObject{
+            {"other", QJsonObject{{"kind", "music"}, {"unit", "active"}, {"endpoint", server.origin() + "/v1"}}}}}}).toJson()));
+        QCOMPARE(make.ended(), 0);
+        QTest::qWait(300);
+        QCOMPARE(make.asked(), QString("start ace-step\n"));
+
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        QVERIFY(write(make.engine + "/list.json", R"([{"id": "ace-step", "kind": "music", "available": true, "memory_gib": 9000}])"));
+        QCOMPARE(make.run({"jazz"}), 3);
+        QTest::qWait(300);
+        QCOMPARE(make.asked(), QString());
+    }
+
+    void theCommandCallsOffItsTuneWhenItsToldToEnd() {
+        FakeServer server;
+        server.sound = m_tone;
+        server.held = true;
+        Make make("active", server.origin());
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(server.count("GET /job?id=1") > 0, 5000);
+        make.process.terminate();
+        QCOMPARE(make.ended(), 128 + 15);
+        QCOMPARE(server.count("POST /job?id=1&cancel=1"), 1);
+        QCOMPARE(make.said(), QStringList());
+        QVERIFY(!QFile::exists(make.tunes));
+
+        // Told twice, it doesn't wait for the model to hear.
+        server.mute = true;
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(server.count("GET /job?id=2") > 0, 5000);
+        make.process.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(server.count("POST /job?id=2&cancel=1"), 1, 5000);
+        QCOMPARE(make.process.state(), QProcess::Running);
+        QCOMPARE(::kill(pid_t(make.process.processId()), SIGINT), 0);
+        QCOMPARE(make.ended(), 128 + 2);
+    }
+
+    void theCommandSaysWhyItCantMakeATune() {
+        FakeServer server;
+        server.sound = m_tone;
+        const auto list = [](Make &make, const QJsonObject &row) {
+            QJsonObject card{{"id", "ace-step"}, {"kind", "music"}, {"name", "ACE-Step 1.5 Turbo"}, {"available", true}};
+            for (auto it = row.begin(); it != row.end(); ++it)
+                card.insert(it.key(), it.value());
+            return write(make.engine + "/list.json", QJsonDocument(QJsonArray{card}).toJson());
+        };
+        // Asked wrong, it starts nothing.
+        Make make("active", server.origin());
+        QCOMPARE(make.run({"polka"}), 2);
+        QVERIFY(make.why().contains("There's no genre polka"));
+        QCOMPARE(make.run({}), 2);
+        QCOMPARE(make.run({"jazz", "techno"}), 2);
+        QCOMPARE(make.run({"jazz", "--count", "0"}), 2);
+        QCOMPARE(make.run({"jazz", "--loud"}), 2);
+        QCOMPARE(make.run({"--genres", "--check"}), 2);
+        QCOMPARE(make.run({"--check", "polka"}), 2);
+        QCOMPARE(make.run({"--genres", "--count", "0"}), 2);
+        QCOMPARE(server.requests, QStringList());
+        QCOMPARE(make.run({"--genres"}), 0);
+        const QStringList genres = make.said();
+        QCOMPARE(genres.size(), Genres::ids().size());
+        QVERIFY(genres.contains("dnb\tDrum & Bass\t" + make.home.path() + "/Music/Drum & Bass"));
+        // A model that's there is named.
+        QCOMPARE(make.run({"--check"}), 0);
+        QCOMPARE(make.said(), QStringList{"ACE-Step 1.5 Turbo"});
+        QVERIFY(!QFile::exists(make.home.path() + "/bin/holding"));
+
+        // A model that isn't set up, or doesn't fit, is the user's to see to.
+        QVERIFY(write(make.engine + "/status.json", R"({"models": {}})"));
+        QVERIFY(list(make, {}));
+        QCOMPARE(make.run({"--check"}), 3);
+        QCOMPARE(make.why(), QString("flowtunes-make: ACE-Step 1.5 Turbo isn't set up"));
+        QCOMPARE(make.run({"jazz"}), 3);
+        QCOMPARE(make.why(), QString("flowtunes-make: ACE-Step 1.5 Turbo isn't set up"));
+        make.model("", server.origin());
+        QVERIFY(list(make, {{"memory_gib", 9000}}));
+        QCOMPARE(make.run({"jazz"}), 3);
+        QVERIFY(make.why().startsWith("flowtunes-make: ACE-Step 1.5 Turbo needs 9000.0 GB of memory and "));
+        QVERIFY(!make.asked().contains("start"));
+        QVERIFY(!make.asked().contains("stop ace-step"));
+
+        // One that fails is tried once more, then said.
+        server.broken = true;
+        make.model("active", server.origin());
+        QCOMPARE(make.run({"jazz"}), 1);
+        QCOMPARE(make.why(), QString("flowtunes-make: The tune couldn't be made"));
+        QCOMPARE(server.count("POST /lm"), 2);
     }
 
     void aSkipPastTheLastTuneWaitsForTheNext() {

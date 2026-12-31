@@ -11,10 +11,10 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test ShaderTools)
 
-# Everything but main.cpp, shared by the app and the tests, so each source
-# compiles once and a new file in src/ needs no line here.
+# Everything but main.cpp and make.cpp, shared by the app, the command and the
+# tests, so each source compiles once and a new file in src/ needs no line here.
 file(GLOB flowtunes_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM flowtunes_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+list(REMOVE_ITEM flowtunes_sources ${CMAKE_SOURCE_DIR}/src/main.cpp ${CMAKE_SOURCE_DIR}/src/make.cpp)
 add_library(flowtunes_core STATIC ${flowtunes_sources})
 target_include_directories(flowtunes_core PUBLIC src)
 target_link_libraries(flowtunes_core PUBLIC
@@ -26,10 +26,16 @@ target_link_libraries(flowtunes PRIVATE flowtunes_core)
 # The aurora's shader, compiled for every graphics API Qt might use.
 qt_add_shaders(flowtunes "shaders" PREFIX "/" BASE src FILES src/aurora.frag)
 
+# Makes tunes with no window, for scripts and other music players.
+add_executable(flowtunes-make src/make.cpp)
+target_link_libraries(flowtunes-make PRIVATE flowtunes_core)
+
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(flowtunes_tests tests/flowtunes_tests.cpp src/resources.qrc)
 target_link_libraries(flowtunes_tests PRIVATE flowtunes_core Qt6::Test)
+# They run the real flowtunes-make too.
+add_dependencies(flowtunes_tests flowtunes-make)
 qt_add_shaders(flowtunes_tests "shaders" PREFIX "/" BASE src FILES src/aurora.frag)
 add_test(NAME flowtunes_tests COMMAND flowtunes_tests)
 set_tests_properties(flowtunes_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
@@ -37,7 +43,7 @@ set_tests_properties(flowtunes_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offs
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
-install(TARGETS flowtunes RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS flowtunes flowtunes-make RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/flowtunes.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/flowtunes.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/flowtunes)

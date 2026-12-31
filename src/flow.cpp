@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QNetworkReply>
 #include <QProcess>
 #include <QRandomGenerator>
@@ -52,10 +53,11 @@ Flow::Flow(Models *models, const QString &musicFolder, QObject *parent)
             m_lastVocals = vocals;
             if (!m_genre.isEmpty() && m_lyrics) {
                 const Track playing = m_current;
-                const int number = m_number;
+                const int number = m_number, wanted = m_wanted;
                 reset();
                 m_current = playing;
                 m_number = number;
+                m_wanted = wanted;
                 gather();
                 emit changed();
             }
@@ -97,12 +99,25 @@ void Flow::play(const QString &genre) {
     pump();
 }
 
+void Flow::make(const QString &genre, int tunes, bool lyrics) {
+    if (!Genres::has(genre) || tunes < 1)
+        return;
+    reset();
+    m_genre = genre;
+    m_lyrics = lyrics;
+    m_wanted = tunes;
+    emit changed();
+    pump();
+}
+
 bool Flow::effectiveLyrics() const { return m_lyrics && m_models->vocals(); }
 
 void Flow::gather() {
     // The tunes made before play first, in a new order every time: with
     // lyrics on (and a vocal model), every file but those named as instrumental,
-    // and otherwise only those.
+    // and otherwise only those. Tunes asked for with make() are all new.
+    if (m_wanted > 0)
+        return;
     const bool sung = effectiveLyrics();
     const QDir tunes(folder(m_genre));
     for (const QString &tune : tunes.entryList({"*.mp3"}, QDir::Files))
@@ -418,17 +433,28 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
         // Among the genre's tunes, under a name none of them has, and
         // whole or not at all.
         const QString tunes = folder(m_genre);
+        // The window and a command can finish tunes with the same name in the same second.
+        QLockFile lock(tunes + "/.flowtunes.lock");
+        if (!QDir().mkpath(tunes) || !lock.tryLock(1000)) {
+            fail(tr("Couldn't save the tune in %1").arg(tunes));
+            return;
+        }
         QString name = fileName(QDateTime::currentDateTime(), track.bpm, track.key, sung);
         for (int copy = 2; QFile::exists(tunes + "/" + name); ++copy)
             name = name.section('.', 0, -2).section('_', 0, 0) + QString("_%1.mp3").arg(copy);
         track.path = tunes + "/" + name;
         QSaveFile file(track.path);
         file.setDirectWriteFallback(false);
-        if (!QDir().mkpath(tunes) || !file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
+        if (!file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
             fail(tr("Couldn't save the tune in %1").arg(tunes));
             return;
         }
-        shape(track);
+        lock.unlock();
+        // One that nobody sees needs no shape.
+        if (m_wanted > 0)
+            enqueue(track);
+        else
+            shape(track);
     });
 }
 
@@ -575,6 +601,13 @@ void Flow::enqueue(const Track &track) {
     }
     m_composing = false;
     m_filling = false;
+    if (m_wanted > 0) {
+        if (--m_wanted == 0)
+            stop();
+        emit made(track.path);
+        pump();
+        return;
+    }
     m_queue << track;
     // Nothing starts playing under an error: that waits to be asked again.
     if (m_current.path.isEmpty() && m_error.isEmpty()) {
@@ -642,6 +675,7 @@ void Flow::reset() {
     m_queue.clear();
     m_library.clear();
     m_number = 0;
+    m_wanted = 0;
     m_composing = false;
     m_filling = false;
     m_asked = false;

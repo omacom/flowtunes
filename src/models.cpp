@@ -23,8 +23,9 @@ bool isMusic(const QJsonObject &row) { return row.value("kind").toString() == "m
 } // namespace
 
 Models::Models(const QString &stateDirectory, const QString &keyPath, const QString &command, const QString &meminfo,
-               QObject *parent)
+               QObject *parent, Mode mode)
     : QObject(parent),
+      m_mode(mode),
       m_directory(!stateDirectory.isEmpty() ? stateDirectory : QDir::homePath() + "/.local/state/omarchy/agent-local"),
       m_keyPath(!keyPath.isEmpty() ? keyPath : QDir::homePath() + "/.config/omarchy/agent-local/key"),
       m_command(!command.isEmpty() ? command : QStandardPaths::findExecutable("omarchy-models")),
@@ -110,7 +111,7 @@ Models::Models(const QString &stateDirectory, const QString &keyPath, const QStr
     // here means a newly installed engine's models show without a restart.
     // Its result arrives through the watched files, and a refresh that fails
     // is nothing to tell the user about.
-    if (!m_command.isEmpty()) {
+    if (m_mode != Check && !m_command.isEmpty()) {
         QProcess refresh;
         refresh.setProgram(m_command);
         refresh.setArguments({"refresh", "--quiet"});
@@ -429,8 +430,11 @@ QByteArray Models::key() const {
 }
 
 void Models::start() {
-    if (m_found.state == "installed")
+    if (m_found.state == "installed" && !working()) {
+        if (m_mode == Make)
+            m_started.insert(m_found.id);
         run({{"start", m_found.id}});
+    }
 }
 
 void Models::makeRoom() {
@@ -523,7 +527,7 @@ void Models::measure(bool always) {
             m_memory.totalGib = std::round(vramTotal * 10) / 10;
             m_memory.freeGib = std::round(std::max(0.0, m_status.value("vram_free_gib").toDouble()) * 10) / 10;
         }
-        if (!m_vramCommand.isEmpty() && m_vramProcess.state() == QProcess::NotRunning) {
+        if (m_mode != Check && !m_vramCommand.isEmpty() && m_vramProcess.state() == QProcess::NotRunning) {
             QStringList args{"--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"};
             const QString device = m_status.value("vram_device").toString();
             if (!device.isEmpty())
@@ -544,7 +548,7 @@ void Models::measure(bool always) {
             running << it.key();
     if (running != m_running)
         m_memory.held.clear();
-    if (!running.isEmpty() && (always || running != m_running) && m_meter.state() == QProcess::NotRunning && !m_command.isEmpty())
+    if (m_mode != Check && !running.isEmpty() && (always || running != m_running) && m_meter.state() == QProcess::NotRunning && !m_command.isEmpty())
         m_meter.start(m_command, {"memory", "--json"});
     m_running = running;
     rediscover();
@@ -611,7 +615,8 @@ void Models::rediscover() {
         return;
     m_found = found;
     emit changed();
-    hold();
+    if (m_mode != Check)
+        hold();
 }
 
 void Models::hold() {
@@ -629,6 +634,9 @@ void Models::hold() {
 }
 
 void Models::release() {
+    // A signal can arrive before the start command has published the new status.
+    if (m_mode == Make && working())
+        m_process.waitForFinished();
     m_hold.closeWriteChannel();
     m_hold.waitForFinished(1000);
     QStringList running;
@@ -636,6 +644,8 @@ void Models::release() {
     for (auto it = models.begin(); it != models.end(); ++it) {
         const QJsonObject row = it.value().toObject();
         const QString unit = row.value("unit").toString();
+        if (m_mode != Player && !m_started.contains(it.key()))
+            continue;
         if (isMusic(row) && !row.value("paired").toBool() && (unit == "active" || unit == "activating"))
             running << it.key();
     }
