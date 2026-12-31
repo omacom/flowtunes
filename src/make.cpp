@@ -25,9 +25,13 @@ namespace {
 enum Code { Done = 0, Failed = 1, Usage = 2, NeedsYou = 3 };
 
 int heard[2];
+volatile std::sig_atomic_t told = 0;
 
-// The first signal calls off the tune being made; a second ends it at once.
+// The first signal calls off the tune being made; a second, of any kind, ends it at once.
 void hear(int signal) {
+    if (told)
+        _exit(128 + signal);
+    told = 1;
     const char which = char(signal);
     [[maybe_unused]] const auto written = write(heard[1], &which, 1);
 }
@@ -120,7 +124,7 @@ int main(int argc, char *argv[]) {
 
     Flow flow(&models);
     flow.setProperty("language", Translator::readLanguage(QDir::homePath() + "/.config/omarchy/language"));
-    // A model that was stopped is stopped again after, as when the app quits.
+    // A model that was stopped is stopped again after, and no other.
     const bool stopped = models.state() == "installed" || models.state() == "blocked";
     int code = Done;
     bool ending = false;
@@ -135,7 +139,7 @@ int main(int argc, char *argv[]) {
             say(why);
         flow.stop();
         if (stopped)
-            models.release();
+            models.release(models.id());
         else
             models.letGo();
         QTimer::singleShot(0, &app, [&busy] { busy.reset(); });
@@ -150,7 +154,7 @@ int main(int argc, char *argv[]) {
         });
         struct sigaction action = {};
         action.sa_handler = hear;
-        action.sa_flags = SA_RESETHAND | SA_RESTART;
+        action.sa_flags = SA_RESTART;
         for (const int signal : {SIGINT, SIGTERM, SIGHUP})
             sigaction(signal, &action, nullptr);
     }

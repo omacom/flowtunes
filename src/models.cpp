@@ -633,13 +633,15 @@ void Models::letGo() {
     m_hold.waitForFinished(1000);
 }
 
-void Models::release() {
+void Models::release(const QString &only) {
     letGo();
     QStringList running;
     const QJsonObject models = m_status.value("models").toObject();
     for (auto it = models.begin(); it != models.end(); ++it) {
         const QJsonObject row = it.value().toObject();
         const QString unit = row.value("unit").toString();
+        if (!only.isEmpty() && it.key() != only)
+            continue;
         if (isMusic(row) && !row.value("paired").toBool() && (unit == "active" || unit == "activating"))
             running << it.key();
     }

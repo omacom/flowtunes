@@ -196,7 +196,8 @@ public:
     Q_INVOKABLE void stop();
     // On quit: lets go of the model in use, then stops every music model
     // running here that no other app holds, nor a tailnet machine uses.
-    void release();
+    // Named, it's only that model.
+    void release(const QString &only = {});
     // Lets go of the model in use, and leaves it running.
     void letGo();
     // Brings the model up to what the catalog has now.

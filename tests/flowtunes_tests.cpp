@@ -1,3 +1,4 @@
+#include <csignal>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
@@ -188,6 +189,8 @@ struct FakeServer : QObject {
     QByteArray sound;
     bool held = false;
     bool broken = false;
+    // It hears a job being called off and doesn't answer.
+    bool mute = false;
     // How many songs asked for with lyrics it writes without any first.
     int shy = 0;
     QHash<QString, bool> worded;
@@ -215,6 +218,8 @@ struct FakeServer : QObject {
                     const QString method = request.value(0), path = request.value(1);
                     requests << method + " " + path;
                     bodies << QJsonDocument::fromJson(buffer->mid(end + 4, length)).object();
+                    if (mute && path.contains("cancel=1"))
+                        return;
                     const QByteArray body = answer(method, path);
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size())
                                   + "\r\nConnection: close\r\n\r\n" + body);
@@ -690,6 +695,29 @@ private slots:
         QCOMPARE(make.ended(), 0);
         QCOMPARE(make.said().size(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(make.asked().endsWith("stop --unless-used ace-step\n"), 5000);
+
+        // Another music model that runs is somebody else's: it's left alone,
+        // both after a tune and when there was no room to make one.
+        const auto two = [&](const char *unit) {
+            return write(make.engine + "/status.json", QJsonDocument(QJsonObject{{"models", QJsonObject{
+                {"ace-step", QJsonObject{{"kind", "music"}, {"name", "ACE-Step 1.5 Turbo"}, {"unit", unit}, {"endpoint", server.origin() + "/v1"}}},
+                {"other", QJsonObject{{"kind", "music"}, {"name", "Other"}, {"unit", "active"}, {"endpoint", server.origin() + "/v1"}}}}}}).toJson());
+        };
+        QVERIFY(QDir().mkpath(make.home.path() + "/.config/flowtunes"));
+        QVERIFY(write(make.home.path() + "/.config/flowtunes/flowtunes.conf", "[General]\nmodel=ace-step\n"));
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().startsWith("start ace-step"), 5000);
+        QVERIFY(two("active"));
+        QCOMPARE(make.ended(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(make.asked(), QString("start ace-step\nstop --unless-used ace-step\n"), 5000);
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        QVERIFY(write(make.engine + "/list.json", R"([{"id": "ace-step", "kind": "music", "available": true, "memory_gib": 9000}])"));
+        QCOMPARE(make.run({"jazz"}), 3);
+        QTest::qWait(300);
+        QCOMPARE(make.asked(), QString());
     }
 
     void theCommandCallsOffItsTuneWhenItsToldToEnd() {
@@ -704,6 +732,16 @@ private slots:
         QCOMPARE(server.count("POST /job?id=1&cancel=1"), 1);
         QCOMPARE(make.said(), QStringList());
         QVERIFY(!QFile::exists(make.tunes));
+
+        // Told twice, it doesn't wait for the model to hear.
+        server.mute = true;
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(server.count("GET /job?id=2") > 0, 5000);
+        make.process.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(server.count("POST /job?id=2&cancel=1"), 1, 5000);
+        QCOMPARE(make.process.state(), QProcess::Running);
+        QCOMPARE(::kill(pid_t(make.process.processId()), SIGINT), 0);
+        QCOMPARE(make.ended(), 128 + 2);
     }
 
     void theCommandSaysWhyItCantMakeATune() {
