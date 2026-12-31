@@ -772,6 +772,9 @@ private slots:
         QCOMPARE(make.run({"jazz", "techno"}), 2);
         QCOMPARE(make.run({"jazz", "--count", "0"}), 2);
         QCOMPARE(make.run({"jazz", "--loud"}), 2);
+        QCOMPARE(make.run({"--genres", "--check"}), 2);
+        QCOMPARE(make.run({"--check", "polka"}), 2);
+        QCOMPARE(make.run({"--genres", "--count", "0"}), 2);
         QCOMPARE(server.requests, QStringList());
         QCOMPARE(make.run({"--genres"}), 0);
         const QStringList genres = make.said();

@@ -89,6 +89,9 @@ int main(int argc, char *argv[]) {
         std::fputs(qPrintable(parser.helpText()), stdout);
         return Done;
     }
+    const QStringList asked = parser.positionalArguments();
+    if ((parser.isSet(genres) || parser.isSet(check)) && (!asked.isEmpty() || parser.optionNames().size() > 1))
+        return refuse(Usage, "Use --genres or --check on its own");
     if (parser.isSet(genres)) {
         const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
         for (const Genre &genre : Genres::all())
@@ -96,7 +99,6 @@ int main(int argc, char *argv[]) {
         return Done;
     }
 
-    const QStringList asked = parser.positionalArguments();
     QString wanted;
     if (asked.size() == 1)
         for (const Genre &genre : Genres::all())
@@ -178,11 +180,10 @@ int main(int argc, char *argv[]) {
     });
     QObject::connect(&models, &Models::changed, &app, look);
     QObject::connect(&flow, &Flow::changed, &app, look);
-    int left = tunes;
     QObject::connect(&flow, &Flow::made, &app, [&](const QString &path) {
         std::printf("%s\n", qPrintable(path));
         std::fflush(stdout);
-        if (--left == 0)
+        if (flow.genre().isEmpty())
             end(Done);
     });
     QTimer::singleShot(0, &app, [&] {
