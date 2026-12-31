@@ -112,10 +112,9 @@ int main(int argc, char *argv[]) {
             return refuse(Usage, "The number of tunes is 1 or more");
     }
 
-    Models models;
+    Models models(parser.isSet(check) ? Models::Check : Models::Make);
     if (parser.isSet(check)) {
         const QString why = wanting(models);
-        models.letGo();
         if (!why.isEmpty())
             return refuse(NeedsYou, why);
         std::printf("%s\n", qPrintable(models.name()));
@@ -124,8 +123,6 @@ int main(int argc, char *argv[]) {
 
     Flow flow(&models);
     flow.setProperty("language", Translator::readLanguage(QDir::homePath() + "/.config/omarchy/language"));
-    // A model that was stopped is stopped again after, and no other.
-    const bool stopped = models.state() == "installed" || models.state() == "blocked";
     int code = Done;
     bool ending = false;
     // The app goes once nothing keeps it: neither this, nor a job being called off.
@@ -138,10 +135,7 @@ int main(int argc, char *argv[]) {
         if (!why.isEmpty())
             say(why);
         flow.stop();
-        if (stopped)
-            models.release(models.id());
-        else
-            models.letGo();
+        models.release();
         QTimer::singleShot(0, &app, [&busy] { busy.reset(); });
     };
 

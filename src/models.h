@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
@@ -117,11 +118,14 @@ public:
         bool operator==(const Discovery &other) const { return tied() == other.tied(); }
     };
 
+    enum Mode { Player, Make, Check };
+    explicit Models(Mode mode) : Models({}, {}, {}, {}, nullptr, mode) {}
+
     // The engine's state folder, its key file, the command that drives it,
     // and where the kernel says how much memory is free; empty means the
     // user's own.
     explicit Models(const QString &stateDirectory = {}, const QString &keyPath = {}, const QString &command = {},
-                    const QString &meminfo = {}, QObject *parent = nullptr);
+                    const QString &meminfo = {}, QObject *parent = nullptr, Mode mode = Player);
     ~Models() override {
         m_process.disconnect(this);
         m_meter.disconnect(this);
@@ -194,12 +198,8 @@ public:
     Q_INVOKABLE void install(const QString &id = {});
     // Stops the running model, to give its memory back.
     Q_INVOKABLE void stop();
-    // On quit: lets go of the model in use, then stops every music model
-    // running here that no other app holds, nor a tailnet machine uses.
-    // Named, it's only that model.
-    void release(const QString &only = {});
-    // Lets go of the model in use, and leaves it running.
-    void letGo();
+    // On quit the window stops all unused local music models. The command stops only its own.
+    void release();
     // Brings the model up to what the catalog has now.
     Q_INVOKABLE void update();
     // Removes the model's weights, to give its disk back.
@@ -225,6 +225,8 @@ private:
     // so another app quitting leaves it running.
     void hold();
 
+    const Mode m_mode;
+    QSet<QString> m_started;
     QString m_directory;
     QString m_keyPath;
     QString m_command;

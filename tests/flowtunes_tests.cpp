@@ -712,6 +712,17 @@ private slots:
         QVERIFY(two("active"));
         QCOMPARE(make.ended(), 0);
         QTRY_COMPARE_WITH_TIMEOUT(make.asked(), QString("start ace-step\nstop --unless-used ace-step\n"), 5000);
+        // The preferred model disappears during startup. Its replacement was already running.
+        QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
+        QVERIFY(two(""));
+        make.start({"jazz"});
+        QTRY_VERIFY_WITH_TIMEOUT(make.asked().startsWith("start ace-step"), 5000);
+        QVERIFY(write(make.engine + "/status.json", QJsonDocument(QJsonObject{{"models", QJsonObject{
+            {"other", QJsonObject{{"kind", "music"}, {"unit", "active"}, {"endpoint", server.origin() + "/v1"}}}}}}).toJson()));
+        QCOMPARE(make.ended(), 0);
+        QTest::qWait(300);
+        QCOMPARE(make.asked(), QString("start ace-step\n"));
+
         QVERIFY(QFile::remove(make.home.path() + "/bin/asked"));
         QVERIFY(two(""));
         QVERIFY(write(make.engine + "/list.json", R"([{"id": "ace-step", "kind": "music", "available": true, "memory_gib": 9000}])"));
@@ -769,6 +780,7 @@ private slots:
         // A model that's there is named.
         QCOMPARE(make.run({"--check"}), 0);
         QCOMPARE(make.said(), QStringList{"ACE-Step 1.5 Turbo"});
+        QVERIFY(!QFile::exists(make.home.path() + "/bin/holding"));
 
         // A model that isn't set up, or doesn't fit, is the user's to see to.
         QVERIFY(write(make.engine + "/status.json", R"({"models": {}})"));
