@@ -628,9 +628,13 @@ void Models::hold() {
         m_hold.start(m_command, {"hold", id});
 }
 
-void Models::release() {
+void Models::letGo() {
     m_hold.closeWriteChannel();
     m_hold.waitForFinished(1000);
+}
+
+void Models::release() {
+    letGo();
     QStringList running;
     const QJsonObject models = m_status.value("models").toObject();
     for (auto it = models.begin(); it != models.end(); ++it) {

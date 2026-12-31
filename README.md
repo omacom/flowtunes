@@ -31,6 +31,18 @@ flowtunes            # pick a genre
 flowtunes jazz       # start playing one right away
 ```
 
+`flowtunes-make` makes new tunes with no window, for scripts and other music players. It saves them in the genre's folder like the app does, and prints the path of each one as it's saved:
+
+```sh
+flowtunes-make jazz             # make one tune
+flowtunes-make jazz --count 3   # make three, one after another
+flowtunes-make jazz --lyrics    # make one that's sung
+flowtunes-make --check          # say whether the music model can make tunes now
+flowtunes-make --genres         # list each genre's id, name and folder
+```
+
+It starts the music model when it's set up but stopped, and stops it again when it's done. Ctrl+C calls off the tune being made. It never sets up a model or stops another one to make room: it says what's in the way and ends with 3, and Flowtunes takes it from there. It ends with 1 when a tune couldn't be made, and with 2 when it's asked for something it doesn't know.
+
 ## License
 
 MIT.

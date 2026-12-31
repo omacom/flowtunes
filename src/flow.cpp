@@ -52,10 +52,11 @@ Flow::Flow(Models *models, const QString &musicFolder, QObject *parent)
             m_lastVocals = vocals;
             if (!m_genre.isEmpty() && m_lyrics) {
                 const Track playing = m_current;
-                const int number = m_number;
+                const int number = m_number, wanted = m_wanted;
                 reset();
                 m_current = playing;
                 m_number = number;
+                m_wanted = wanted;
                 gather();
                 emit changed();
             }
@@ -97,12 +98,25 @@ void Flow::play(const QString &genre) {
     pump();
 }
 
+void Flow::make(const QString &genre, int tunes, bool lyrics) {
+    if (!Genres::has(genre) || tunes < 1)
+        return;
+    reset();
+    m_genre = genre;
+    m_lyrics = lyrics;
+    m_wanted = tunes;
+    emit changed();
+    pump();
+}
+
 bool Flow::effectiveLyrics() const { return m_lyrics && m_models->vocals(); }
 
 void Flow::gather() {
     // The tunes made before play first, in a new order every time: with
     // lyrics on (and a vocal model), every file but those named as instrumental,
-    // and otherwise only those.
+    // and otherwise only those. Tunes asked for with make() are all new.
+    if (m_wanted > 0)
+        return;
     const bool sung = effectiveLyrics();
     const QDir tunes(folder(m_genre));
     for (const QString &tune : tunes.entryList({"*.mp3"}, QDir::Files))
@@ -428,7 +442,11 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
             fail(tr("Couldn't save the tune in %1").arg(tunes));
             return;
         }
-        shape(track);
+        // One that nobody sees needs no shape.
+        if (m_wanted > 0)
+            enqueue(track);
+        else
+            shape(track);
     });
 }
 
@@ -575,6 +593,13 @@ void Flow::enqueue(const Track &track) {
     }
     m_composing = false;
     m_filling = false;
+    if (m_wanted > 0) {
+        if (--m_wanted == 0)
+            stop();
+        emit made(track.path);
+        pump();
+        return;
+    }
     m_queue << track;
     // Nothing starts playing under an error: that waits to be asked again.
     if (m_current.path.isEmpty() && m_error.isEmpty()) {
@@ -642,6 +667,7 @@ void Flow::reset() {
     m_queue.clear();
     m_library.clear();
     m_number = 0;
+    m_wanted = 0;
     m_composing = false;
     m_filling = false;
     m_asked = false;
