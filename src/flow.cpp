@@ -252,7 +252,7 @@ QString shortKey(const QString &key) {
 // A language as ID3 has it, in three letters: "en" is "eng", and "XXX" is
 // one that isn't known.
 QByteArray languageCode(const QString &language) {
-    const QString code = QLocale::languageToCode(QLocale::codeToLanguage(language.section('-', 0, 0)), QLocale::ISO639Part2T);
+    const QString code = QLocale::languageToCode(QLocale::codeToLanguage(language), QLocale::ISO639Part2T);
     return code.size() == 3 ? code.toLatin1() : QByteArray("XXX");
 }
 
@@ -416,10 +416,11 @@ void Flow::compose() {
     // its tempo and key, and its notes, which go back to be rendered as they are.
     // Left without lyrics it writes its own, in the language asked for.
     const bool sung = effectiveLyrics();
+    const QString language = m_language.isEmpty() ? QString("en") : m_language.section('-', 0, 0);
     submit("/lm", {{"caption", Genres::caption(m_genre, *QRandomGenerator::global(), sung)},
                    {"lyrics", sung ? "" : "[Instrumental]"}, {"duration", trackSeconds},
-                   {"vocal_language", m_language.isEmpty() ? QString("en") : m_language.section('-', 0, 0)}},
-           [this, sung](const QByteArray &written) {
+                   {"vocal_language", language}},
+           [this, sung, language](const QByteArray &written) {
         const QJsonObject song = QJsonDocument::fromJson(written).array().first().toObject();
         if (song.isEmpty()) {
             fail(tr("The tune couldn't be made"));
@@ -439,6 +440,7 @@ void Flow::compose() {
         track.made = true;
         track.bpm = song.value("bpm").toInt();
         track.key = song.value("keyscale").toString();
+        track.language = language;
         track.title = sung ? hookOf(song.value("lyrics").toString()) : QString();
         if (track.title.isEmpty())
             track.title = Genres::title(m_genre, *QRandomGenerator::global());
@@ -460,7 +462,7 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
         }
         // The genre is the album, so a music player keeps its tunes together.
         const QString genre = Genres::name(m_genre);
-        const QByteArray named = tagged(sound, {track.title, "Flowtunes", genre, genre, track.bpm, track.key, words, m_language});
+        const QByteArray named = tagged(sound, {track.title, "Flowtunes", genre, genre, track.bpm, track.key, words, track.language});
         // Among the genre's tunes, under a name none of them has, and
         // whole or not at all.
         const QString tunes = folder(m_genre);

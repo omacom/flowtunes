@@ -144,6 +144,8 @@ private:
         int bpm = 0;
         QString key;
         QString title;
+        // The language its lyrics were asked for in, for a tune being made.
+        QString language;
         // Made by this flow, rather than found in the genre's folder.
         bool made = false;
     };

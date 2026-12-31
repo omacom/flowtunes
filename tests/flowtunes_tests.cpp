@@ -1023,6 +1023,23 @@ private slots:
         return QJsonDocument::fromJson(ffprobe.readAllStandardOutput()).object().value("format").toObject().value("tags").toObject();
     }
 
+    void aTunesWordsKeepTheLanguageTheyWereAskedForIn() {
+        QTemporaryDir dir;
+        FakeServer server;
+        server.sound = m_tone;
+        engineWith(dir.path(), "active", server.origin());
+        Models models(dir.path(), dir.path() + "/key", fakeEngine(dir.path()));
+        Flow flow(&models, dir.path() + "/music");
+        flow.setLyrics(true);
+        flow.setProperty("language", "da");
+        flow.play("jazz");
+        // Omarchy's language changes while the tune is being made.
+        flow.setProperty("language", "en");
+        QTRY_VERIFY_WITH_TIMEOUT(!flow.track().isEmpty(), 10000);
+        QCOMPARE(server.bodies[server.requests.indexOf("POST /lm")].value("vocal_language").toString(), QString("da"));
+        QVERIFY(probed(flow.track().toLocalFile()).contains("lyrics-dan"));
+    }
+
     void aTunesTagSaysWhatAMusicPlayerSortsBy() {
         QTemporaryDir dir;
         const QString path = dir.path() + "/tune.mp3";
