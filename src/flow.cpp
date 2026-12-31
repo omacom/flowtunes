@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QNetworkReply>
 #include <QProcess>
 #include <QRandomGenerator>
@@ -432,16 +433,23 @@ void Flow::render(Track track, const QJsonObject &body, bool sung) {
         // Among the genre's tunes, under a name none of them has, and
         // whole or not at all.
         const QString tunes = folder(m_genre);
+        // The window and a command can finish tunes with the same name in the same second.
+        QLockFile lock(tunes + "/.flowtunes.lock");
+        if (!QDir().mkpath(tunes) || !lock.tryLock(1000)) {
+            fail(tr("Couldn't save the tune in %1").arg(tunes));
+            return;
+        }
         QString name = fileName(QDateTime::currentDateTime(), track.bpm, track.key, sung);
         for (int copy = 2; QFile::exists(tunes + "/" + name); ++copy)
             name = name.section('.', 0, -2).section('_', 0, 0) + QString("_%1.mp3").arg(copy);
         track.path = tunes + "/" + name;
         QSaveFile file(track.path);
         file.setDirectWriteFallback(false);
-        if (!QDir().mkpath(tunes) || !file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
+        if (!file.open(QIODevice::WriteOnly) || file.write(named) != named.size() || !file.commit()) {
             fail(tr("Couldn't save the tune in %1").arg(tunes));
             return;
         }
+        lock.unlock();
         // One that nobody sees needs no shape.
         if (m_wanted > 0)
             enqueue(track);
